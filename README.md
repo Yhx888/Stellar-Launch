@@ -6,11 +6,11 @@ A playable desktop browser game built with TypeScript, Three.js and Vite. The cu
 
 **Sunrise over a mirrored sea.** Launch from a single arch, watch the Moon's reflection scatter into starlight, and find Earth's reflection at the landing site. Each stage keeps the same ivory silhouette, solid round porthole and fine internal seams. The [scene review](VISUAL_PLAN.md) follows the new artwork through the flight.
 
-![A three-stage rocket against the rising sun above a single arch](screenshots/2026-12-26/1440-print-home.jpg)
+![A three-stage rocket against the rising sun above a single arch](screenshots/2026-12-27/1440-flight-home.jpg)
 
-| Third-stage ignition | Earth orbit | Lunar touchdown |
+| Stage separation | Earth orbit | Lunar touchdown |
 | --- | --- | --- |
-| ![Rocket view during injection](screenshots/2026-12-26/1440-print-engine3.jpg) | ![Full orbit with apsis markers](screenshots/2026-12-26/1440-print-manual-map.jpg) | ![Vehicle on the lunar surface](screenshots/2026-12-26/1440-print-touchdown.jpg) |
+| ![Second-stage ignition with the booster falling away](screenshots/2026-12-27/1440-flight-engine2.jpg) | ![Full orbit with apsis markers](screenshots/2026-12-27/1440-flight-manual-orbit.jpg) | ![Vehicle on the lunar surface](screenshots/2026-12-27/1440-flight-touchdown.jpg) |
 
 ## Where help is needed
 
@@ -37,21 +37,28 @@ npm run verify
 npm run dev
 ```
 
-Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/). Choose **进入发射台** (enter launch pad), then **返回驾驶** (return to flight) in the flight guide.
+Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/). Choose **进入发射台** (enter launch pad), then **开始驾驶** (start flying). For a guided introduction, select **飞行课堂** on the title screen. The eight optional lessons use the flight simulator in a separate session. Pause, replay, change lessons or go straight to the pad. Watching a lesson leaves the pilot's progress intact.
 
 **First flight** — Press **A** on the pad to see the entire assisted mission in under five minutes. Switch to the map with **M** during the transfer window. Switch back for descent. After touchdown, press **R** to return to the stable orbit checkpoint.
 
-**Manual flight** — Press **Space** for full thrust. Begin pitching right above 2 km. At roughly 35 km and 105 km, press Space once to separate. Coast if needed, then press Space again to ignite the next stage. Aim for a periapsis of at least 100 km and eccentricity below 0.12. Reduce throttle to zero once stable.
+**Manual flight** — Press **Space** for full thrust. Follow the right-turn cues at 2 and 18 km. Release the key when the cue clears to allow for rotation after release. At 35 and 105 km, press Space once to separate. Wait for the ignition cue before pressing Space again. Aim for a periapsis of at least 100 km and eccentricity below 0.12. Reduce throttle to zero once stable.
+
+Use the mouse or the keyboard. The center console mirrors the arrow keys in an inverted T. Pitch and throttle sit above them, with the landing gear on the left and the engine or staging action on the right.
+
+**Flying to the Moon** — Check the transfer window and estimated prograde speed change on the map. Align with the target pitch and press X to start the burn. When a lunar contact first appears on the coast forecast, cut thrust and verify the approach. Slow to 1× early enough to turn. During descent the instruments estimate the angle, height and time needed to brake at full thrust. Allow extra time to rotate. A predicted contact speed of 18 m/s or less means you can coast to a landing. Press X to shut down if thrust is still on. Press A for assistance.
 
 | Input | Action |
 | --- | --- |
 | ↑ / ↓ | Increase / decrease throttle |
 | ← / → | Rotate counterclockwise / clockwise |
 | Space | Ignite the current stage or separate a lit stage |
-| A | Toggle autopilot. Any arrow key immediately returns control to the pilot |
+| X | Shut down or restart the third-stage engine |
+| G | Deploy or retract the landing legs. They deploy automatically below 3.2 km unless overridden |
+| A | Toggle autopilot. Manual flight inputs restore 1× before acting |
 | M | Switch between the rocket camera and the trajectory map |
 | Scroll wheel or + / − | Zoom either camera. On the map, zoom follows the pointer |
 | Left drag | Pan the trajectory map |
+| B | Frame the nearest planet or moon once from the rocket camera |
 | F or double-click | Reset the rocket zoom or refit the full trajectory |
 | + 推力预估 | Click while thrusting to compare the coast path with a short continued burn |
 | Esc / R | Pause or resume / restore the last safe checkpoint |
@@ -59,9 +66,9 @@ Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/).
 
 ## What we want the game to feel like
 
-- **Predictable flight.** Take inspiration from the readable orbital planning in *Spaceflight Simulator*. A pilot should see how a small input changes the projected path and be able to fly it. Use SI units, a fixed 1/120 s step and one shared flight state. The 3× launch pace changes the number of steps.
-- **Honest trajectories.** In unpowered vacuum flight around one body, the path is a conic relative to that body. At a moving lunar boundary, preserve Earth-frame position and velocity. Thrust, atmospheric drag and changes of reference body can produce a more complex path. Keep every true contact point and never force a transfer into a closed ellipse.
-- **Two cameras, one forecast.** Keep the active stage centered in the rocket camera. At default zoom its apparent length changes gradually from 112 CSS pixels at launch to about 68 in low orbit and 43 in deep space. Let the player zoom back in, pan the trajectory map and restore automatic framing. The thrust estimate leaves the primary line unchanged.
+- **Predictable flight.** A pilot should see how a small input changes the projected path. Use SI units, a fixed 1/120 s step and one shared flight state. Manual launch starts at 1×. Assisted ascent runs at 3× and autopilot manages time through cruise, braking and contact. See the [gameplay comparison with Spaceflight Simulator](SFS_COMPARISON.md).
+- **Honest trajectories.** Both Earth and Moon contribute gravity throughout the flight. The gold trail records the path flown. The primary line estimates the coast from the current state, and the optional orange line includes a short continued burn. Show actual predicted impacts and keep flybys open. Near Earth, a reference ellipse helps read a stable orbit.
+- **Two cameras, one forecast.** The rocket camera stays centered with a default vertical span of 320 m. The full vehicle measures 77.65 m, then 50.95 m and 29.25 m after separation. At planetary scale the ship can occupy less than one pixel. Four fine corners locate it. The independent map uses a heading arrow and supports zoom, pan and full-path framing.
 - **Clear guidance.** A new player should be able to launch, stage and reach orbit using the in-game prompts alone. Manual control is the default. Show the next action and update it as soon as the player takes over.
 - **Original art in motion.** Draw the port, rocket, terrain and celestial bodies in profile. Use overlapping silhouettes, cut-paper shadows and restrained parallax for depth. Take inspiration from the palette and negative space of *Monument Valley*. Keep the rocket, instruments and flight path legible through every transition.
 - **Physical feedback.** Model transonic drag and attitude response consistently in flight and numerical forecasts. Conserve momentum at separation. Capture descent speed, lateral drift and tilt just before lunar contact. Keep the assisted mission under five minutes.
@@ -72,12 +79,12 @@ The first release focuses on one fixed three-stage vehicle with unlimited propel
 
 | Area | Start here |
 | --- | --- |
-| Forces, integration, surface contact and orbital prediction | [Simulation](src/simulation/) · [Boundary tests](tests/patched-flight.test.ts) |
+| Forces, integration, surface contact and orbital prediction | [Simulation](src/simulation/) · [Continuous gravity tests](tests/continuous-gravity.test.ts) · [Forecast checks](tests/continuous-forecast.test.ts) |
 | Controls, guidance, mission state, recording and replay | [Game](src/game/) · [Mission matrix](tests/mission-matrix.test.ts) |
 | Projection, cameras, surfaces and reusable line buffers | [Rendering](src/render/) · [Camera and trajectory tests](tests/flight-view.test.ts) |
 | Browser lifecycle, frame timing, instruments and prompts | [Platform](src/platform/) · [UI](src/ui/) · [Host tests](tests/browser-host.test.ts) |
 
-Keep the simulation and game modules independent of Three.js, the DOM and browser storage. The shipping game uses patched two-body gravity. Preserve the older perturbed model for compatible replays. The lunar switch occurs 6,000 km from the Moon's **center**.
+Keep the simulation and game modules independent of Three.js, the DOM and browser storage. The shipping game selects `continuous` gravity. In the Earth-centered frame the lunar contribution includes the indirect acceleration term. The 6,000 km threshold serves navigation and display logic. Preserve `patched` and `perturbed` for historical recordings.
 
 ### Before opening a pull request
 
@@ -89,6 +96,6 @@ Keep the simulation and game modules independent of Three.js, the DOM and browse
 
 ### Baseline and references
 
-The December 27 local build passed 444 tests. The three viewport runs checked 67,782 fixed-input frames. Each manual flight entered stable orbit and each assisted flight landed on the Moon. The [handoff](HANDOFF.md) records frame timing separately and retains the earlier measurements for comparison.
+The December 27 local build passed 775 tests and two static delivery checks. The in-app browser covered 137,799 fixed-input frames across three viewport sizes, with 217 distinct screenshots. Every window completed both a fully manual lunar landing (6.03 m/s) and an assisted landing (2.99 m/s). A separate hard landing at 18.003 m/s restored the safe orbit checkpoint. The [handoff](HANDOFF.md) records real-time frame intervals and reproduction steps.
 
 The detailed project documents are in Chinese. [AGENTS.md](AGENTS.md) defines the product rules and acceptance criteria. [HANDOFF.md](HANDOFF.md) records measurements and reproduction steps. [VISUAL_PLAN.md](VISUAL_PLAN.md) compares successive builds. The maintainer's machine-specific tooling paths are not needed to run the game.
