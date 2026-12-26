@@ -164,6 +164,8 @@ test("第七课关机后才显示六十四倍巡航，点火时保留推力预�
 test("第八课自动放腿不提示按键干预，触月后才显示着陆结果与返轨键", () => {
   const { at, sim, lesson } = watch(8);
   expect(at(0).key).not.toBe("G");
+  expect(at(11.1).detail).toContain("预计接地");
+  expect(at(11.1).detail).toContain("满推");
   expect(at(15.8).title).not.toBe("最后几米");
   for (let i = 16 * 60; i <= lesson.duration * 60; i++) {
     const cue = at(i / 60);

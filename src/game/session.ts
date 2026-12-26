@@ -2,6 +2,7 @@ import type { FlightState, RocketConfig } from "../simulation/types";
 import { dot, magnitude, normalize } from "../simulation/vector";
 import { burnPreviewSeconds, refreshForces } from "../simulation/flight";
 import { FlightPredictions } from "./prediction";
+import { landingCue } from "./flightCoach";
 import { applyKeyAction, createControlState, isFlightKey, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
 import { readRecording, RECORD_LIMIT, vehicleId, type FlightRecording } from "./recording";
@@ -26,6 +27,7 @@ export class FlightSession {
     return {
       ...prediction,
       ...(transfer && { transfer }),
+      lunarBrake: controls.autopilot ? undefined : landingCue(state, this.sim.config, prediction.primary),
       phase: mission.phase,
       autopilot: controls.autopilot,
       throttleDown: controls.throttleDown,

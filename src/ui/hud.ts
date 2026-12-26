@@ -6,7 +6,7 @@ import { airData, distanceToMoonSurface, MOON, MOON_SOI_RADIUS } from "../simula
 import { landingGearTarget, moonInstruments } from "../simulation/flight";
 import {
   approachLabel, approachSpeed, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed,
-  formatThrottle, missionTime, phaseName, trajectoryLabel
+  formatThrottle, lunarAltitude, missionTime, phaseName, trajectoryLabel
 } from "./format";
 import { flightGuidance } from "./guidance";
 import { mapReadings } from "./mapReadings";
@@ -62,7 +62,7 @@ function updateLunarData(state: Frame["state"], height: number): void {
   const { descent, drift, tilt } = impact || moonInstruments(state);
   write(byId("lunar-title"), impact ? "触月前一刻" : "月面参考系");
   write(byId("height-label"), impact ? "倾角" : "离地");
-  const gap = height < 100 ? Math.max(0, height).toFixed(2) + " m" : formatAltitude(height);
+  const gap = lunarAltitude(height, true);
   write(byId("lunar-height"), impact ? (Math.abs(tilt) * 180 / Math.PI).toFixed(1) + "°" : gap);
   write(byId("lunar-descent"), approachSpeed(descent));
   write(byId("lunar-drift"), approachSpeed(drift));
@@ -189,7 +189,7 @@ export function createHud() {
     write(byId("transfer-speed"), transfer ? "约 " + Math.round(transfer.deltaV) + " m/s" : "");
     write(byId("apoapsis"), ap);
     write(byId("periapsis"), pe);
-    write(byId("phase-name"), state.landed ? "月面着陆" : phaseName(phase, state.orbit.apoapsis));
+    write(byId("phase-name"), state.landed ? "月面着陆" : phaseName(phase, state.orbit.apoapsis, state.currentStage));
     write(byId("flight-mode"), state.landed ? "任务完成" : autopilot ? "自动驾驶" : "手动驾驶");
     write(byId("phase-index"), String(phaseIndex).padStart(2, "0"));
     byId("throttle-fill").style.transform = `scaleX(${state.throttle})`;
@@ -211,7 +211,7 @@ export function createHud() {
     write(byId("gear-action"), open ? "收腿" : "放腿");
     describe(gear, !lastStage ? "第三级可用起落架" : open ? "收起起落架" : "展开起落架", "G");
     pressed(byId("autopilot-button"), autopilot);
-    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait, forecast?.end, overlay.mapMode, frame.transfer);
+    const guidance = flightGuidance(state, phase, autopilot, pilotPhase, wait, forecast?.end, overlay.mapMode, frame.transfer, frame.lunarBrake);
     // 入轨演示保留少量油门，教玩家确认按钮状态再关机。实飞仍允许一直收至零。
     if (overlay.cameraInfo.lessonMode && !autopilot && state.orbit.stable && action === "关机") {
       guidance.power = undefined;

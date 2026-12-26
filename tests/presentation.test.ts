@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, formatThrottle, phaseName } from "../src/ui/format";
 import { loadProgress, saveBestOrbit } from "../src/platform/storage";
 import { flightGuidance } from "../src/ui/guidance";
+import { FlightGame } from "../src/game/application";
 import { createInitialFlightState } from "../src/simulation/flight";
 import { MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 import rocketConfig from "../src/data/rocket.json";
@@ -23,6 +24,80 @@ describe("界面数据", () => {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value)
     });
+  });
+
+  test("转向过头且正在低空下坠，先提示救援，不能引导朝地面加油", () => {
+    const game = new FlightGame(rocketConfig, false, "continuous");
+    const { sim } = game.session;
+    const fly = (frames: number) => {
+      for (let i = 0; i < frames; i++) game.advance(1/60);
+    };
+    game.command("EnterLaunch");
+    game.command("CloseHelp");
+    game.command("Space");
+    game.command("ArrowRight");
+    fly(960);
+    game.command("ArrowRight", false);
+    game.command("ArrowDown");
+    fly(45);
+    game.command("ArrowDown", false);
+    const guide = flightGuidance(sim.state, sim.mission.phase, false);
+    expect(sim.state.prevRadialVel).toBeLessThan(-50);
+    expect(guide.pitch).toBeLessThan(-60);
+    expect(guide.power).not.toBe("ArrowUp");
+    expect(guide.detail).toMatch(/A.*R/);
+    game.command("KeyA");
+    fly(240);
+    expect(sim.state.altitude).toBeGreaterThan(2400);
+    expect(sim.state.prevRadialVel).toBeGreaterThan(0);
+  });
+
+  test("着陆前推力过大导致上升，提示先收推力，关机后和自动接管时说明回落", () => {
+    const elapsed = 500;
+    const moon = moonPosition(elapsed,"continuous"), v = moonVelocity(elapsed,"continuous");
+    const state = { ...createInitialFlightState(rocketConfig, "continuous"), elapsed, currentStage: 2,
+      position: { x: moon.x, y: moon.y + MOON.radius + 73 }, velocity: { x: v.x, y: v.y + 39 },
+      throttle: .1, ignited: true };
+    const guide = flightGuidance(state, "FREE_FLIGHT", false, undefined, undefined, "moon-impact");
+    expect(guide.title).toContain("上升");
+    expect(guide.detail).toContain("X");
+    expect(guide.detail).toContain("制动");
+    expect(guide.cutoff).toBe(true);
+    const lowRise = { ...state, velocity: { x: v.x, y: v.y + 1 } };
+    const rising = (kind: "coast" | "overspeed", speed: number) =>
+      flightGuidance(lowRise, "FREE_FLIGHT", false, undefined, undefined, "moon-impact", false, undefined, { kind, speed });
+    expect(rising("coast", 15.2).title).toContain("15.2 m/s");
+    expect(rising("overspeed", 41.11).title).toContain("41.11 m/s");
+    expect(rising("overspeed", 41.11).detail).toContain("关机");
+    const coast = { ...state, ignited: false, throttle: 0 };
+    for (const auto of [true, false]) {
+      const waiting = flightGuidance(coast, "FREE_FLIGHT", auto, "DESCENT", undefined, "moon-impact");
+      expect(waiting.title + waiting.detail).toContain("回落");
+      expect(waiting.detail).not.toContain("按 X");
+    }
+  });
+
+  test("只有满推且方向正确时才预告关机窗口，低油门、侧推和倒飞分别指明调整方法", () => {
+    const base = createInitialFlightState(rocketConfig, "continuous");
+    const moon = moonPosition(0, "continuous"), v = moonVelocity(0, "continuous");
+    const guide = (throttle: number, pitch: number, seconds: number, gap = 60) => {
+      const state = { ...base, currentStage: 2, angle: pitch*Math.PI/180, throttle, ignited: true,
+        position: { x: moon.x, y: moon.y + MOON.radius + gap }, velocity: { x: v.x + 3, y: v.y - 60 } };
+      return flightGuidance(state, "FREE_FLIGHT", false, undefined, undefined, "moon-impact", false, undefined,
+        { kind: "brake", targetPitch: 93, drop: 11.4, seconds });
+    };
+    expect(guide(.15, 91, .38).detail).toContain("油门");
+    expect(guide(.15, 91, .38).detail).not.toContain("准备");
+    expect(guide(1, 50, .38).detail).toContain("先对准");
+    expect(guide(1, -90, .38).detail).toMatch(/关机.*转向/);
+    expect(guide(1, -90, .38).detail).not.toContain("秒刹停");
+    expect(guide(1, 90, 3).detail).not.toContain("准备按 X");
+    const soon = guide(1, 90, .38);
+    expect(soon.detail).toContain("准备按 X");
+    expect(soon.cutoff).toBeFalsy();
+    const tight = guide(1, 90, .38, 10);
+    expect(tight.detail).toContain("制动");
+    expect(tight.detail).not.toContain("恢复");
   });
 
   test("手动达到逃逸能量后优先提示收油和恢复，不再要求顺行加速", () => {
@@ -201,7 +276,11 @@ test("地图可通过 M 切换，推力预估由玩家单独开启", () => {
 test("手册说明当前弹道与推力预估，火箭视角也能操作图例", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-  expect(html.slice(html.indexOf('id="help-menu"'))).toContain("推力预估");
+  const manual = html.slice(html.indexOf('id="help-menu"'));
+  expect(manual).toContain("推力预估");
+  expect(manual).toContain("制动");
+  expect(manual).toContain("目标角");
+  expect(manual).not.toMatch(/Esc 暂停或重新发射/);
   expect(app).not.toMatch(/"map-legend"\)\.hidden\s*=.*scene\.mapMode/);
 });
 

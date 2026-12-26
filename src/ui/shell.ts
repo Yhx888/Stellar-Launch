@@ -54,8 +54,11 @@ export function createShell(unlocked: boolean) {
       dismiss();
       notice.textContent = "";
     } else if (event === "recovered" && impact) {
-      const speed = Math.hypot(impact.descent, impact.drift).toFixed(2);
-      notify(`触月 ${speed} m/s，超过 ${MOON_LANDING_SPEED_LIMIT} m/s。已恢复检查点。`, 6000);
+      const speed = Math.hypot(impact.descent, impact.drift);
+      const limit = MOON_LANDING_SPEED_LIMIT;
+      const reading = speed.toFixed(Number(speed.toFixed(2)) === limit ? 3 : 2);
+      const reason = Number(reading) > limit ? `触月 ${reading} m/s，超过` : "触月速度略高于";
+      notify(`${reason} ${limit} m/s。已恢复检查点。`, 6000);
     } else if (event === "recovered" && atPad) notify("已返回发射台，按 Space 重新点火", 4500);
     else if (event === "ignited") notify(stageName + "点火");
     else notify(...notices[event]);

@@ -2,7 +2,7 @@ import type { FlightState, Motion, RocketConfig, Vector2 } from "../simulation/t
 import type { Trajectory } from "../simulation/transfer";
 import { coastOrbit } from "../simulation/flight";
 import { dot, magnitude } from "../simulation/vector";
-import { EARTH, MOON, MOON_SOI_RADIUS, moonPosition, moonRate, moonVelocity, totalGravityAcceleration } from "../simulation/physics";
+import { EARTH, MOON, MOON_SOI_RADIUS, gravityRelativeToMoon, moonPosition, moonRate, moonVelocity } from "../simulation/physics";
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
@@ -336,9 +336,7 @@ export class MoonMissionAutopilot {
     const speed = Math.sqrt(reserve ** 2 + 2 * brake * Math.max(moonAltitude, 0));
     if (state.gravityModel === "continuous") {
       // 月面坐标中的径向速度变化还包含地球潮汐、月心公转和横向运动。以同一重力场计算所需推力。
-      const g = totalGravityAcceleration(state.position,state.elapsed,state.gravityModel);
-      const w2 = moonRate(state.gravityModel)**2;
-      const relative = { x:g.x + w2*moon.x, y:g.y + w2*moon.y };
+      const relative = gravityRelativeToMoon(state, moon);
       const radial = dot(relV,up);
       const drift = relV.x*up.y - relV.y*up.x;
       const down = 3 + speed - reserve;

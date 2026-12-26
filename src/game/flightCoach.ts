@@ -1,6 +1,9 @@
 import { circularOrbitSpeed } from "../simulation/orbit";
-import { ANGULAR_DAMPING, moonPosition } from "../simulation/physics";
-import type { FlightState } from "../simulation/types";
+import { MOON_LANDING_SPEED_LIMIT } from "../simulation/flight";
+import { ANGULAR_DAMPING, gravityRelativeToMoon, MOON_SOI_RADIUS, moonPosition, moonVelocity } from "../simulation/physics";
+import type { Trajectory } from "../simulation/transfer";
+import type { FlightState, RocketConfig } from "../simulation/types";
+import { relativeMotion } from "../simulation/world";
 import { autopilotThrottle, shortestAngleDifference, shouldStage } from "./autopilot";
 import { MANUAL_THROTTLE_RATE, MANUAL_TORQUE } from "./controls";
 
@@ -21,6 +24,44 @@ export function localPitch(state: FlightState, lunar: boolean): number {
   const moon = lunar ? moonPosition(state.elapsed, state.gravityModel) : undefined;
   const horizontal = Math.atan2(state.position.y - (moon?.y ?? 0), state.position.x - (moon?.x ?? 0)) - Math.PI / 2;
   return shortestAngleDifference(horizontal, state.angle) * degrees;
+}
+
+export type LunarBrake =
+  | { kind: "brake"; targetPitch: number; drop: number; seconds: number }
+  | { kind: "coast"; speed: number }
+  | { kind: "overspeed"; speed: number };
+
+/** 用当前局部引力估算对准后满推刹停所需的高度。是否已能安全关机只认数值预报的接触速度。 */
+export function landingCue(state: FlightState, config: RocketConfig, path?: Trajectory): LunarBrake | undefined {
+  if (state.gravityModel !== "continuous" || state.currentStage !== 2 ||
+      path?.end !== "moon-impact" || path.approach?.kind !== "impact") return;
+  const moon = moonPosition(state.elapsed, state.gravityModel);
+  const x = state.position.x - moon.x, y = state.position.y - moon.y;
+  const radius = Math.hypot(x, y);
+  if (radius >= MOON_SOI_RADIUS) return;
+  const v = moonVelocity(state.elapsed, state.gravityModel);
+  const vx = state.velocity.x - v.x, vy = state.velocity.y - v.y;
+  const speed = relativeMotion(path.approach.sample, "moon").speed;
+  if (speed <= MOON_LANDING_SPEED_LIMIT) return { kind: "coast", speed };
+
+  const vv = vx*vx + vy*vy;
+  // 眼下低于限值仍可能在剩余的落差内重新加速超限。
+  if (vv <= MOON_LANDING_SPEED_LIMIT ** 2) return { kind: "overspeed", speed };
+  const closing = -(vx*x + vy*y);
+  if (closing <= 0) return;
+  const g = gravityRelativeToMoon(state, moon);
+  const thrust = config.stages[state.currentStage]!.thrust / state.mass;
+  // 满推加速度的模长固定。解 |v + g·t| = thrust·t，推力同时抵消横移、下降和这段时间的引力冲量。
+  const a = thrust*thrust - g.x*g.x - g.y*g.y;
+  if (a <= 0) return;
+  const b = vx*g.x + vy*g.y;
+  const time = (b + Math.sqrt(b*b + a*vv)) / a;
+  const ax = -vx - g.x*time, ay = -vy - g.y*time;
+  const targetPitch = Math.atan2(ax*x + ay*y, ax*y - ay*x) * degrees;
+  // 匀减速到零相当于以初速前进半程时间。近切向飞行只取这段直线上离月面最近的位置。
+  const travel = Math.min(time/2, closing/vv);
+  const drop = radius - Math.hypot(x + vx*travel, y + vy*travel);
+  return { kind: "brake", targetPitch, drop, seconds: time };
 }
 
 /** 每次只给一个按键建议，玩家可随时偏离路线。 */

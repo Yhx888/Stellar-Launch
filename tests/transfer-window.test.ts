@@ -3,8 +3,9 @@ import config from "../src/data/rocket.json";
 import { FlightGame } from "../src/game/application";
 import { FlightLessons } from "../src/game/lessons";
 import { FlightSession, replayFlight } from "../src/game/session";
+import { landingGearExtension, moonInstruments, MOON_LANDING_SPEED_LIMIT } from "../src/simulation/flight";
 import { circularOrbitSpeed, orbitalElements } from "../src/simulation/orbit";
-import { EARTH, MOON, moonPosition, moonRate } from "../src/simulation/physics";
+import { distanceToMoonSurface, EARTH, MOON, moonPosition, moonRate } from "../src/simulation/physics";
 import type { FlightState, GravityModel } from "../src/simulation/types";
 import { magnitude } from "../src/simulation/vector";
 import { flightGuidance } from "../src/ui/guidance";
@@ -34,8 +35,8 @@ function timedOrbit(error: number, model: GravityModel = "continuous") {
 }
 
 function guidance(game: FlightGame) {
-  const { state, phase, autopilot, pilotPhase, wait, primary, transfer } = game.frame();
-  return flightGuidance(state, phase, autopilot, pilotPhase, wait, primary?.end, game.mapMode, transfer);
+  const { state, phase, autopilot, pilotPhase, wait, primary, transfer, lunarBrake } = game.frame();
+  return flightGuidance(state, phase, autopilot, pilotPhase, wait, primary?.end, game.mapMode, transfer, lunarBrake);
 }
 
 test.each([-.0501, -.049, 0, .049, .0501, .1])(
@@ -316,6 +317,128 @@ test("仅依窗口和剩余顺行增速手飞点火、关机，形成真实月�
   for (let i = 0; i < 2500 && !sim.state.landed; i++) game.advance(.1);
   expect(sim.state.landed).toBe(true);
   expect(game.frame().transfer).toBeUndefined();
+});
+
+test("从发射台全程手飞，按首个触月提示关机，两次逆向制动后软着陆并返回原轨道", { timeout: 20_000 }, () => {
+  const game = new FlightGame(config, false, "continuous");
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  const { sim } = game.session;
+  const events: string[] = [];
+  let frame = 0;
+  // 60 Hz 实飞按键。帧号从零开始，按键发生在该帧推进前，同帧按顺序处理。
+  function at(next: number, key?: "Space" | "ArrowLeft" | "ArrowRight" | "ArrowDown" | "KeyT" | "KeyX" | "KeyM", down = true) {
+    for (; frame < next; frame++) {
+      const event = game.advance(1/60);
+      if (event) events.push(event);
+      if (sim.controls.autopilot || event === "recovered") throw Error(`第 ${frame} 帧脱离手飞`);
+    }
+    if (key) return game.command(key, down);
+  }
+
+  at(0, "Space");
+  at(634, "ArrowRight"); at(738, "ArrowRight", false);
+  at(1959, "ArrowRight"); at(2109, "ArrowRight", false);
+  expect(at(2779, "Space")).toBe("separated");
+  at(2795, "Space");
+  at(3187, "ArrowDown");
+  at(3529, "ArrowRight"); at(3529, "ArrowDown", false); at(3828, "ArrowRight", false);
+  expect(at(5570, "Space")).toBe("separated");
+  at(6826, "Space");
+  at(9242, "ArrowLeft"); at(9258, "ArrowLeft", false);
+  at(9261, "ArrowDown"); at(9451, "ArrowDown", false);
+  expect(at(9589, "KeyX")).toBe("cutoff");
+  const checkpoint = sim.state;
+  expect(checkpoint).toMatchObject({ currentStage: 2, ignited: false, throttle: 0, orbit: { stable: true } });
+  expect(events).toEqual(["orbit"]);
+
+  at(9619, "KeyM");
+  expect(game.mapMode).toBe(true);
+  expect(game.frame().transfer?.seconds).toBeGreaterThan(5500);
+  for (const time of [9619,9628,9637,9646]) at(time, "KeyT");
+  at(14886);
+  expect(sim.effectiveTimeScale).toBe(64);
+  expect(game.frame().transfer?.ready).toBe(true);
+  at(14904, "KeyT");
+  for (let i = 0; i < 11; i++) {
+    at(14916 + 12*i, "ArrowRight");
+    at(14918 + 12*i, "ArrowRight", false);
+  }
+  at(15066);
+  const cue = guidance(game);
+  expect(Math.abs(cue.pitch - cue.targetPitch!)).toBeLessThan(2);
+  expect(game.frame().transfer?.deltaV).toBeCloseTo(1718, 0);
+  expect(at(15066, "KeyX")).toBe("ignited");
+  while (frame < 15651 && game.frame().primary?.end !== "moon-impact") at(frame + 1);
+  expect(frame).toBe(15651);
+  expect(game.frame().primary?.approach?.kind).toBe("flyby");
+  expect(guidance(game).cutoff).toBeFalsy();
+  at(15652);
+  expect(game.frame().primary?.approach?.kind).toBe("impact");
+  expect(guidance(game).cutoff).toBe(true);
+  // 指令延迟 300 ms。实际交会早于参考增速归零，关机后应仍能触月。
+  at(15670);
+  expect(game.frame().transfer?.deltaV).toBeGreaterThan(100);
+  expect(at(15670, "KeyX")).toBe("cutoff");
+  expect(game.frame().primary?.end).toBe("moon-impact");
+  const arrival = game.frame().primary!.approach!.sample.elapsed;
+  for (const time of [15688,15697,15706,15715,21674]) at(time, "KeyT");
+  expect(sim.effectiveTimeScale).toBe(1);
+  expect(Math.abs(game.frame().primary!.approach!.sample.elapsed - arrival)).toBeLessThan(.005);
+  at(21686, "ArrowRight"); at(22699, "ArrowRight", false);
+  expect(at(25448, "KeyX")).toBe("ignited");
+  expect(Math.round(guidance(game).pitch)).toBe(114);
+  expect(moonInstruments(sim.state).descent).toBeGreaterThan(2000);
+  expect(at(26288, "KeyX")).toBe("cutoff");
+  expect(Math.abs(moonInstruments(sim.state).drift)).toBeLessThan(1);
+  at(26323, "ArrowRight"); at(26453, "ArrowRight", false);
+  game.session.record();
+  at(28053);
+  const approach = game.session.stop();
+  expect(at(28061, "KeyX")).toBe("ignited");
+  expect(distanceToMoonSurface(sim.state.position, sim.state.elapsed, "continuous")).toBeCloseTo(59, 0);
+  expect(Math.round(guidance(game).pitch)).toBe(90);
+  expect(landingGearExtension(sim.state)).toBe(1);
+  at(28090);
+  expect(guidance(game).detail).toContain("准备按 X");
+  expect(guidance(game).cutoff).toBeFalsy();
+  at(28109);
+  expect(guidance(game)).toMatchObject({ title: "预计接地 6.03 m/s", cutoff: true });
+  expect(at(28109, "KeyX")).toBe("cutoff");
+  at(28212);
+  expect(sim.state.landed).toBe(false);
+  at(28213);
+  expect(events).toEqual(["orbit", "landed"]);
+  expect(sim.state.landed).toBe(true);
+  const { descent, drift } = sim.state.contact!;
+  expect(Math.hypot(descent, drift)).toBeCloseTo(6.03, 2);
+  expect(game.command("KeyR")).toBe("restored");
+  expect(sim.state).toEqual(checkpoint);
+  expect(sim.effectiveTimeScale).toBe(1);
+  expect(sim.controls.autopilot).toBe(false);
+
+  // 只重放最后一次回正后的滑行。提前八帧点火、缩短五帧，接地合速略超阈值。
+  const hard = new FlightSession(replayFlight(config, approach));
+  hard.input("KeyX");
+  for (let i = 0; i < 132; i++) {
+    if (i === 43) hard.input("KeyX");
+    if (i === 44 || i === 131) {
+      const { descent, drift } = moonInstruments(hard.sim.state);
+      expect(Math.hypot(descent, drift)).toBeLessThan(18);
+      const f = hard.frame(false);
+      const warning = flightGuidance(f.state, f.phase, false, undefined, undefined, f.primary?.end, true, f.transfer, f.lunarBrake);
+      expect(warning.title).toContain(">18.00 m/s");
+      expect(warning.detail).toContain("超速");
+      expect(warning.cutoff).toBeFalsy();
+    }
+    hard.advance(1/60);
+  }
+  expect(hard.advance(1/60)).toBe("recovered");
+  const impact = hard.failedContact!;
+  const speed = Math.hypot(impact.descent, impact.drift);
+  expect(speed).toBeGreaterThan(MOON_LANDING_SPEED_LIMIT);
+  expect(speed).toBeLessThan(MOON_LANDING_SPEED_LIMIT + .005);
+  expect(hard.sim.state).toEqual(checkpoint);
 });
 
 test.each(["continuous", "patched", "perturbed"] as const)("%s 重绘转移参考不改变状态或指令回放", model => {

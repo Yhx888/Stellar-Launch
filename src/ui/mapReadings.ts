@@ -3,7 +3,7 @@ import { moonVelocity } from "../simulation/physics";
 import type { Trajectory } from "../simulation/transfer";
 import type { FlightState, Motion, Vector2 } from "../simulation/types";
 import { primaryBody, relativeMotion, type Body } from "../simulation/world";
-import { formatAltitude, formatSpeed, missionTime } from "./format";
+import { formatAltitude, formatSpeed, lunarAltitude, lunarSpeed, missionTime } from "./format";
 
 interface BodyReading {
   altitude: number;
@@ -38,8 +38,9 @@ function bodyReading(state: FlightState, body: Body): BodyReading {
   const motion = relativeMotion(state, body);
   const altitude = Math.max(0, motion.gap);
   const speed = motion.speed < 1e-8 ? 0 : motion.speed;
-  const name = body === "earth" ? "地球" : "月球";
-  return { altitude, speed, label: `${name} · ${formatAltitude(altitude)} · ${speedText(speed)}` };
+  const label = body === "earth" ? `地球 · ${formatAltitude(altitude)} · ${speedText(speed)}`
+    : `月球 · ${lunarAltitude(altitude)} · ${lunarSpeed(speed)}`;
+  return { altitude, speed, label };
 }
 
 /** 已绘制主线时直接传入该帧的 follow，读数无需再遍历预报样本。 */
@@ -57,7 +58,8 @@ export function mapReadings(state: FlightState, primary?: Trajectory, frameFollo
   const magnitude = Math.hypot(x, y);
   const speed = magnitude < 1e-8 ? 0 : magnitude;
   const reading: MapReadings = {
-    speed, direction: speed > 0 ? Math.atan2(y, x) : undefined, speedLabel: speedText(speed),
+    speed, direction: speed > 0 ? Math.atan2(y, x) : undefined,
+    speedLabel: follow === 1 ? lunarSpeed(speed) : speedText(speed),
     earth: bodyReading(state, "earth"), moon: bodyReading(state, "moon")
   };
   const end = path?.samples.at(-1);

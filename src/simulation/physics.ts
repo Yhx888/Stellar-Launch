@@ -1,4 +1,4 @@
-import type { FlightState, GravityModel, Vector2 } from "./types";
+import type { FlightState, GravityModel, Motion, Vector2 } from "./types";
 import { add, magnitude, scale } from "./vector";
 
 export const EARTH = {
@@ -77,6 +77,13 @@ export function moonPerturbationAcceleration(position: Vector2, time: number, mo
 
 export function totalGravityAcceleration(position: Vector2, time: number, model?: GravityModel): Vector2 {
   return add(gravityAcceleration(position), moonPerturbationAcceleration(position, time, model));
+}
+
+/** 连续引力模型下，月面制动要扣除月心公转的加速度。 */
+export function gravityRelativeToMoon(state: Motion, moon: Vector2): Vector2 {
+  const g = totalGravityAcceleration(state.position, state.elapsed, state.gravityModel);
+  const w2 = moonRate(state.gravityModel) ** 2;
+  return { x: g.x + w2 * moon.x, y: g.y + w2 * moon.y };
 }
 
 export function distanceToMoonSurface(position: Vector2, time: number, model?: GravityModel): number {

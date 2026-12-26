@@ -3,7 +3,8 @@ import { createShell } from "../src/ui/shell";
 import { createHud } from "../src/ui/hud";
 import { FlightGame } from "../src/game/application";
 import config from "../src/data/rocket.json";
-import { moonPosition, moonVelocity, MOON } from "../src/simulation/physics";
+import { EARTH, moonPosition, moonVelocity, MOON } from "../src/simulation/physics";
+import { orbitalElements } from "../src/simulation/orbit";
 import { createControlState } from "../src/game/controls";
 
 function screen() {
@@ -478,6 +479,41 @@ test("手飞奔月按当前关机弹道判断关机时机，只在真正预报�
   expect(get("stage-button").classList.toggle).toHaveBeenLastCalledWith("suggested",true);
 });
 
+test("低空提前分离二级后，阶段和自动爬升指引都按剩余三级显示", () => {
+  const { get, draw } = instruments();
+  const game = new FlightGame(config, false, "continuous");
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  for (let press = 0; press < 4; press++) {
+    game.command("Space");
+    for (let frame = 0; frame < 11; frame++) game.advance(1/60);
+  }
+  draw(game.frame());
+  expect(get("phase-name").textContent).toBe("二级分离");
+  expect(get("guide-title").textContent).toBe("点燃三级");
+  game.command("KeyA");
+  game.advance(1/60);
+  draw(game.frame());
+  expect(get("guide-title").textContent).toContain("爬升");
+  expect(get("guide-detail").textContent).toContain("2 km");
+  for (let i = 0; i < 360 && game.session.sim.state.altitude < 2_000; i++) game.advance(1/60);
+  draw(game.frame());
+  expect(get("guide-title").textContent).toContain("转弯");
+  expect(get("guide-detail").textContent).not.toContain("分离");
+});
+
+test("着陆报告标明真实的重发按钮和 R 能恢复的位置", () => {
+  const { get, draw, game } = instruments();
+  const frame = game.frame();
+  for (const phase of ["INSERTION", "FREE_FLIGHT"] as const) {
+    draw({ ...frame, phase, state: { ...frame.state, landed: true, currentStage: 2 } });
+    const detail = get("guide-detail").textContent;
+    expect(detail).toContain(phase === "FREE_FLIGHT" ? "返回轨道" : "检查点");
+    expect(detail).toContain("重新发射");
+    expect(detail).not.toContain("Esc");
+  }
+});
+
 test("月面撞击恢复时保留接地瞬间合速度，给出下次制动的目标", () => {
   const { shell, get } = screen();
   const game = new FlightGame(config,true,"continuous");
@@ -495,6 +531,50 @@ test("月面撞击恢复时保留接地瞬间合速度，给出下次制动的�
   game.advance(1/60);
   expect(game.session.failedContact).toBeUndefined();
   shell.dismiss();
+});
+
+test("触月时合速仅超限几毫米每秒也要让玩家看见差别", () => {
+  const { shell, get } = screen();
+  const impact = { descent: 17.734432238485397, drift: 3.099336464759066, tilt: .001424738255718228 };
+  shell.report("recovered", "三级", false, impact);
+  expect(get("notice").textContent).toContain("18.003 m/s");
+  expect(get("notice").textContent).toContain("超过 18 m/s");
+  shell.report("recovered", "三级", false, { descent: 18.000002, drift: 0, tilt: 0 });
+  expect(get("notice").textContent).toContain("略高于 18 m/s");
+  shell.dismiss();
+});
+
+test("手飞近月只在制动阶段显示目标角，安全关机后显示预计接地速度", () => {
+  const { get, draw } = instruments();
+  const game = new FlightGame(config, true, "continuous");
+  game.command("Orbit");
+  const { sim } = game.session;
+  const moon = moonPosition(0,"continuous"), v = moonVelocity(0,"continuous");
+  const place = (height: number, descent: number, drift: number) => {
+    const position = { x: moon.x, y: moon.y + MOON.radius + height };
+    const velocity = { x: v.x + drift, y: v.y - descent };
+    sim.state = { ...sim.state, angle: Math.PI/2, position, velocity,
+      altitude: Math.hypot(position.x, position.y) - EARTH.radius, orbit: orbitalElements({ position, velocity }) };
+    draw(game.frame());
+  };
+  place(18_500,2110,895);
+  expect(get("pitch-target").textContent).toBe("目标 113°");
+  expect(get("guide-title").textContent).toMatch(/满推.*15\.\d km/);
+  expect(get("guide-detail").textContent).toMatch(/14\.\d 秒/);
+  place(180, 900, 0);
+  expect(get("guide-title").textContent).toContain("高度");
+  expect(get("guide-detail").textContent).toContain("制动");
+  place(7,5,3);
+  expect(get("pitch-target").hidden).toBe(true);
+  expect(get("guide-title").textContent).toContain("预计接地");
+  expect(get("guide-key").hidden).toBe(true);
+  game.command("KeyX");
+  draw(game.frame());
+  expect(get("guide-key").textContent).toBe("X");
+  expect(get("guide-detail").textContent).toContain("关机");
+  game.command("KeyX");
+  place(.002, 5, 3);
+  expect(get("lunar-height").textContent).toBe("<0.01 m");
 });
 
 test("月面进近和接触前的读数分开显示，恢复后清除上次接地数据", () => {

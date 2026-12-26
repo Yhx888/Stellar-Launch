@@ -4,7 +4,7 @@ import { FlightGame } from "../src/game/application";
 import { replayFlight } from "../src/game/session";
 import { moonInstruments, MOON_LANDING_SPEED_LIMIT, refreshForces } from "../src/simulation/flight";
 import { orbitalElements } from "../src/simulation/orbit";
-import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
+import { distanceToMoonSurface, EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 
 function approach(height: number, normal: number, drift: number, descent: number, tilt: number, throttle = 0) {
   const game = new FlightGame(config, true, "continuous");
@@ -51,6 +51,66 @@ test.each([[200, 50, 40], [60, 30, -40], [25, 12, -40], [25, 12, 40]])(
     expectLanding(approach(height, Math.PI / 2, drift, descent, .1, .1));
   }
 );
+
+test.each([[0, 500], [-250, 1200], [700, 2100], [895, 2110]])(
+  "手飞横移 %i、下降 %i m/s 的制动角与所需高度用 120 Hz 实飞校验", (drift, descent) => {
+    const game = approach(30_000, .86, drift, descent, 0);
+    const { sim } = game.session;
+    expect(game.frame().lunarBrake).toBeUndefined();
+    game.command("KeyA");
+    const before = sim.snapshot();
+    const brake = game.frame().lunarBrake;
+    if (brake?.kind !== "brake") throw Error("手飞触月弹道没有制动参考");
+    expect(sim.snapshot()).toEqual(before);
+    expect(brake.targetPitch).toBeCloseTo(Math.atan2(descent,-drift)*180/Math.PI, 0);
+    const angle = .86 + (brake.targetPitch - 90) * Math.PI/180;
+    sim.state = { ...sim.state, angle };
+    game.command("KeyX");
+    let speed = Infinity, lowest = Infinity;
+    for (let i = 0; i < 20*120; i++) {
+      game.advance(1/120);
+      const { descent: down, drift: lateral } = moonInstruments(sim.state);
+      const current = Math.hypot(down, lateral);
+      if (current > speed) break;
+      speed = current;
+      lowest = distanceToMoonSurface(sim.state.position, sim.state.elapsed, sim.state.gravityModel);
+    }
+    expect(speed).toBeLessThan(2);
+    expect(Math.abs(30_000 - lowest - brake.drop)).toBeLessThan(2);
+    expect(game.frame().lunarBrake?.kind).not.toBe("brake");
+  }
+);
+
+test("手飞时仅在关机主线确实能安全触月后给出滑行提示，保持推力可能超速", () => {
+  const game = approach(7, Math.PI/2, 3, 5, 0, 1);
+  game.command("KeyA");
+  const frame = game.frame();
+  expect(frame.lunarBrake?.kind).toBe("coast");
+  if (frame.lunarBrake?.kind !== "coast") throw Error("缺少关机落月速度");
+  game.command("KeyX");
+  for (let i=0; i<240 && !game.session.sim.state.landed; i++) game.advance(1/120);
+  const contact = game.session.sim.state.contact!;
+  expect(Math.hypot(contact.descent, contact.drift)).toBeCloseTo(frame.lunarBrake.speed, 3);
+  expect(game.frame().lunarBrake).toBeUndefined();
+});
+
+test("短暂回升不丢失可安全关机的提示，回落将超速时仍保留警告", () => {
+  for (const [height, expected] of [[6, "coast"], [524, "overspeed"]] as const) {
+    const game = approach(height, Math.PI/2, 0, -1, 0, 1);
+    game.command("KeyA");
+    const frame = game.frame();
+    expect(frame.primary?.end).toBe("moon-impact");
+    expect(frame.lunarBrake?.kind).toBe(expected);
+  }
+});
+
+test("手动环月和上升时不提示按下降速度反推", () => {
+  for (const [drift, descent] of [[1650, 0], [0, -55]] as const) {
+    const game = approach(50_000, 1, drift, descent, 0);
+    game.command("KeyA");
+    expect(game.frame().lunarBrake).toBeUndefined();
+  }
+});
 
 test("剩余高度不足制动时仍按真实碰撞速度判定并返回轨道", () => {
   const game = approach(1, .5, 40, 80, 0);

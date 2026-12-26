@@ -1,10 +1,10 @@
 import type { FlightPhase, FlightState } from "../simulation/types";
 import { autopilotThrottle, LOW_ORBIT_LIMIT, type MoonMissionPhase } from "../game/autopilot";
-import { ascentCue, localPitch, type FlightCue } from "../game/flightCoach";
+import { ascentCue, localPitch, type FlightCue, type LunarBrake } from "../game/flightCoach";
 import { MOON, MOON_SOI_RADIUS } from "../simulation/physics";
 import { relativeMotion } from "../simulation/world";
 import type { PathEnd } from "../simulation/transfer";
-import { formatAltitude, formatSpeed } from "./format";
+import { lunarAltitude, lunarSpeed } from "./format";
 
 interface Instruction {
   title: string;
@@ -21,16 +21,33 @@ const AUTOPILOT_PHASE_GUIDANCE: Record<MoonMissionPhase, Instruction> = {
   TLI: { title: "自动驾驶 · 奔月点火", detail: "沿飞行方向加速，把远地点抬到月球轨道附近。" },
   CRUISE: { title: "自动驾驶 · 地月转移巡航", detail: "滑行飞向月球引力范围，时间倍率自动管理。" },
   DESCENT: { title: "自动驾驶 · 动力下降", detail: "正在减速，准备月面软着陆。" },
-  LANDED: { title: "月面着陆成功", detail: "按 R 返回轨道，或按 Esc 重新发射。" }
+  LANDED: { title: "月面着陆成功", detail: "按 R 返回检查点，或点「重新发射」。" }
 };
 
 export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
   return AUTOPILOT_PHASE_GUIDANCE[missionPhase].title;
 }
 
+function brakingInstruction(pitch: number, gap: number, throttle: number, brake: Extract<LunarBrake, { kind: "brake" }>): Instruction {
+  const alignment = Math.cos((brake.targetPitch - pitch) * Math.PI / 180);
+  const tight = gap <= brake.drop;
+  const title = tight ? "制动高度紧张" : `满推制动约需 ${lunarAltitude(brake.drop)}`;
+  if (throttle > 0 && alignment <= 0) {
+    return { title: "推力方向相反", detail: "按 X 关机，先转向目标角。按 A 可接管。", cutoff: true };
+  }
+  if (throttle > 0 && alignment < .97) return { title, detail: "先对准目标角，再按实际速度调整推力。" };
+  if (tight) return { title, detail: "抓紧制动，尽量减小下降和横移。" };
+  const seconds = brake.seconds.toFixed(brake.seconds < 1 ? 2 : 1);
+  if (!throttle) return { title, detail: `先对准目标角，预留约 ${seconds} 秒满推。` };
+  if (throttle < .995) return { title, detail: "当前油门未满，实际制动需要更多高度。" };
+  // 末段满推时安全关机窗口可能短于按键反应时间。预告不点亮按键，亮键仍要等实际弹道达标。
+  if (brake.seconds <= .45) return { title, detail: "准备按 X，留意预计接地速度。" };
+  return { title, detail: `保持对准，满推约 ${seconds} 秒刹停。` };
+}
+
 export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean,
   missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd, mapMode = false,
-  transfer?: { ready: boolean; deltaV: number }): FlightGuidance {
+  transfer?: { ready: boolean; deltaV: number }, brake?: LunarBrake): FlightGuidance {
   const { gap, speed, radial } = relativeMotion(state, "moon");
   const lunar = gap < MOON_SOI_RADIUS - MOON.radius;
   const pitch = localPitch(state, lunar);
@@ -38,16 +55,42 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     return {
       pitch,
       title: state.contact ? `接地速度 ${Math.hypot(state.contact.descent, state.contact.drift).toFixed(2)} m/s` : "已关闭发动机",
-      detail: "当前相对月面 0 m/s。\n按 R 返回轨道，或按 Esc 重新发射。"
+      detail: `当前相对月面 0 m/s。\n按 R 返回${phase === "FREE_FLIGHT" ? "轨道" : "检查点"}，或点「重新发射」。`
     };
   }
+  const powered = state.ignited && state.throttle > 0;
   const switchView = mapMode ? "按 M 返回火箭视角" : "按 M 查看全局航线";
   if (lunar) {
-    const telemetry = `距月面 ${formatAltitude(gap)} · 相对速度 ${formatSpeed(speed)}。\n`;
+    const telemetry = `距月面 ${lunarAltitude(gap)} · 相对速度 ${lunarSpeed(speed)}。\n`;
+    if (end === "moon-impact" && !autopilot) {
+      if (brake?.kind === "coast") {
+        return { pitch, cutoff: powered, title: `预计接地 ${lunarSpeed(brake.speed)}`,
+          detail: telemetry + (powered ? "按 X 关机，靠惯性落月。" : "保持关机，等待触月。") };
+      }
+      // 关机预报还会触月，但此刻可能正因制动过量而升高。
+      if (radial > 0) {
+        const title = brake?.kind === "overspeed" ? `回落超速 · ${lunarSpeed(brake.speed)}` : "正在上升";
+        if (powered && state.currentStage === 2 && pitch > 0) {
+          return { pitch, title, detail: telemetry + "按 X 关机。回落时注意再次制动。", cutoff: true };
+        }
+        return { pitch, title, detail: telemetry + "回落可能超速。按 A 可辅助制动。" };
+      }
+      if (brake?.kind === "overspeed") {
+        return { pitch, title: `预计超速 · ${lunarSpeed(brake.speed)}`,
+          detail: telemetry + "滑行至月面会超速。按 A 可辅助降落。" };
+      }
+      if (brake) {
+        const cue = brakingInstruction(pitch, gap, powered ? state.throttle : 0, brake);
+        return { pitch, targetPitch: brake.targetPitch, ...cue, detail: telemetry + cue.detail };
+      }
+    }
+    if (autopilot && radial > 0 && end === "moon-impact") {
+      return { pitch, title: "自动驾驶 · 等待回落", detail: telemetry + "正在上升，回落后将继续制动。" };
+    }
     if (!autopilot && end === "lunar-closed") {
       return { pitch, title: "环绕月球", detail: telemetry + `${switchView}，按 A 自动降落。` };
     }
-    if (!autopilot && radial > 0 && end !== "moon-impact") {
+    if (!autopilot && radial > 0) {
       return { pitch, title: "正在离月", detail: telemetry + (end === "earth-impact"
         ? "继续滑行将落回地表，按 R 恢复检查点。" : `${switchView}，按 R 恢复检查点。`) };
     }
@@ -59,7 +102,6 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     return { pitch, title: autopilotPhaseTitle(cruise ? "CRUISE" : "DESCENT"),
       detail: telemetry + (cruise ? "滑行接近月面，准备制动。" : "控制下降与横移，准备软着陆。") };
   }
-  const powered = state.ignited && state.throttle > 0;
   const manualTransfer = !autopilot && phase === "FREE_FLIGHT" && state.gravityModel === "continuous" && state.currentStage === 2;
   if (manualTransfer && transfer?.ready && end !== "moon-impact" && (powered || end !== "earth-impact")) {
     // 偏心轨道的速度方向与当地水平有夹角，按径向和顺行切向分量给出俯仰目标。
@@ -91,6 +133,8 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     }
     if (state.currentStage === 0) return { pitch, title: "自动驾驶 · 发射升空", detail: "升至 35 km 自动分离一级。按方向键随时接管。" };
     if (state.currentStage === 1) return { pitch, title: "自动驾驶 · 重力转弯", detail: "升至 105 km 自动分离二级，随后点燃三级。" };
+    if (state.altitude < 2_000) return { pitch, title: "自动驾驶 · 垂直爬升", detail: "三级正在爬升，升至 2 km 后开始转向。" };
+    if (state.altitude < 100_000) return { pitch, title: "自动驾驶 · 重力转弯", detail: "三级逐渐转向顺行，准备入轨。" };
   }
   if (autopilot && missionPhase === "CRUISE" && powered) {
     return { pitch, title: "自动驾驶 · 奔月收油", detail: "正在收回剩余推力，油门归零后加速巡航。" };
@@ -121,6 +165,9 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     return powered
       ? { pitch, power: "ArrowDown", title: "近地点达标", detail: "按住 ↓ 收至零油门，避免继续拉长轨道。" }
       : { pitch, title: "轨道偏长", detail: "需要降低偏心率。按 A 尝试接管，或按 R 恢复。" };
+  }
+  if (state.altitude < 100_000 && state.prevRadialVel < 0 && pitch < 0) {
+    return { pitch, title: "火箭朝下", detail: "正在下坠。按 A 尝试扶正，或按 R 恢复检查点。" };
   }
   const cue = ascentCue(state, pitch);
   return { ...cue, ...ascentInstruction(state, phase, cue) };

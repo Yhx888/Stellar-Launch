@@ -7,6 +7,7 @@ import { byId } from "../src/ui/hud";
 
 // 挂载正式宿主和事件监听器，只替换界面和显卡。复用相同事件源才能发现旧实例残留。
 const shellUpdate = vi.hoisted(() => vi.fn());
+const report = vi.hoisted(() => vi.fn());
 const buttons = vi.hoisted(() => new Map<string, EventTarget>());
 const buttonCapture = vi.hoisted(() => new Map<number, string>());
 vi.mock("../src/ui/hud", () => ({
@@ -21,11 +22,12 @@ vi.mock("../src/ui/hud", () => ({
   }
 }));
 vi.mock("../src/ui/shell", () => ({
-  createShell: () => ({ update: shellUpdate, notify: vi.fn(), dismiss: vi.fn(), report: vi.fn(), showLesson: vi.fn() })
+  createShell: () => ({ update: shellUpdate, notify: vi.fn(), dismiss: vi.fn(), report, showLesson: vi.fn() })
 }));
 
 afterEach(() => {
   shellUpdate.mockClear();
+  report.mockClear();
   buttons.clear();
   buttonCapture.clear();
   vi.unstubAllGlobals();
@@ -59,14 +61,19 @@ function page(hostname = "localhost") {
     if (doc.activeElement) Object.defineProperty(event, "target", { value: doc.activeElement });
     return win.dispatchEvent(event);
   };
+  function mouseClick(id: string, icon = false) {
+    const button = byId(id);
+    // 内存 EventTarget 没有冒泡。传播路径在点击时确定，按钮回调移焦后仍指向原按钮或图标。
+    const path = [...(icon ? [new EventTarget()] : []),button,doc,win];
+    const event = Object.assign(new Event("click", { bubbles: true, cancelable: true, composed: true }),
+      { detail: 1, composedPath: () => path });
+    Object.defineProperty(event, "target", { value: path[0] });
+    for (const node of path) node.dispatchEvent(event);
+  }
   function focus(id: string, mouse = false) {
     doc.activeElement = Object.assign(byId(id), { tagName: id === "summary" ? "SUMMARY" : "BUTTON" });
     win.dispatchEvent(new Event("focusin"));
-    if (mouse) {
-      // 内存 EventTarget 没有 DOM 冒泡，补上原生点击向窗口传播的最后一步。
-      doc.activeElement.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
-      win.dispatchEvent(Object.assign(new Event("click"), { detail: 1 }));
-    }
+    if (mouse) mouseClick(id);
   }
   const release = (code: string) => win.dispatchEvent(Object.assign(new Event("keyup"), { code }));
   const control = (id: string, type: string, options = {}) => byId(id).dispatchEvent(Object.assign(
@@ -109,8 +116,27 @@ function page(hostname = "localhost") {
     };
     return { sim: game.session.sim, game, scene, host, debug, saveOrbit };
   }
-  return { win, doc, canvas, pending, key, release, click, control, hide, flush, mount, captured, classes, pointer, wheel, focus };
+  return { win, doc, canvas, pending, key, release, click, mouseClick, control, hide, flush, mount, captured, classes, pointer, wheel, focus };
 }
+
+test("低空救援太迟时自动驾驶会自行点火，恢复通知不能再要求玩家按空格", () => {
+  const { mount, key, release } = page();
+  const { sim, debug, host } = mount(true, new FlightGame(config, false, "continuous"));
+  debug.setManual(true);
+  key("Space");
+  key("ArrowRight");
+  debug.step(1260);
+  release("ArrowRight");
+  key("KeyA");
+  debug.step(125);
+  expect(sim.controls.autopilot).toBe(true);
+  expect(sim.state.ignited).toBe(true);
+  expect(sim.state.elapsed).toBeLessThan(2);
+  const recovery = report.mock.calls.find(([event]) => event === "recovered");
+  expect(recovery).toBeDefined();
+  expect(recovery![2], "自动点火时不能提示手动点火").toBe(false);
+  host.dispose();
+});
 
 test("空格优先激活键盘聚焦的入口、手册、暂停与课堂按钮", () => {
   const { mount, key, focus, click } = page();
@@ -224,6 +250,38 @@ test("鼠标点击后空格继续操纵，键盘重新聚焦的按钮和详细�
   win.dispatchEvent(new Event("blur"));
   expect(key("Space")).toBe(true);
   expect(sim.state.currentStage).toBe(0);
+  host.dispose();
+});
+
+test.each(["zoom-in","summary"])("鼠标点继续时恢复的键盘焦点 %s 仍能接收空格，不误点火", id => {
+  const { mount, key, focus, mouseClick, doc } = page();
+  const { game, sim, host } = mount();
+  focus(id);
+  key("Escape");
+  focus("resume-button");
+  shellUpdate.mockImplementationOnce(() => focus(id));
+  mouseClick("resume-button",true);
+  expect(game.screen).toBe("flight");
+  expect(doc.activeElement).toBe(byId(id));
+  expect(key("Space")).toBe(true);
+  expect(sim.state.ignited).toBe(false);
+  host.dispose();
+});
+
+test.each(["键盘","鼠标","鼠标点图标"])("倒 T 按钮按下阻止移焦后保留原来的空格用途，先用%s聚焦放大", source => {
+  const { mount, key, focus, mouseClick, control, doc } = page();
+  const { sim, scene, host } = mount();
+  key("Space");
+  focus("zoom-in");
+  const mouse = source !== "键盘";
+  if (mouse) mouseClick("zoom-in",source === "鼠标点图标");
+  expect(scene.zoomBy).toHaveBeenCalledTimes(mouse ? 1 : 0);
+  expect(control("key-right","pointerdown")).toBe(false);
+  control("key-right","pointerup",{ buttons:0 });
+  mouseClick("key-right");
+  expect(doc.activeElement).toBe(byId("zoom-in"));
+  expect(key("Space")).toBe(!mouse);
+  expect(sim.state.currentStage).toBe(mouse ? 1 : 0);
   host.dispose();
 });
 

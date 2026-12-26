@@ -81,7 +81,8 @@ export function mountBrowser(
       stopDrag();
       scene.resetFlightVisuals();
     }
-    shell.report(event, sim.config.stages[sim.state.currentStage]!.name, sim.mission.phase === "READY", game.session.failedContact);
+    const manualLaunch = sim.mission.phase === "READY" && !sim.controls.autopilot;
+    shell.report(event, sim.config.stages[sim.state.currentStage]!.name, manualLaunch, game.session.failedContact);
   }
 
   function syncView() {
@@ -237,7 +238,10 @@ export function mountBrowser(
   // 鼠标点击后按钮可能留着焦点，空格仍作飞行或课堂快捷键。Tab 或程序移焦后交回原生按钮。
   window.addEventListener("focusin", () => { mouseFocus = null; }, { signal });
   window.addEventListener("click", event => {
-    mouseFocus = event.detail > 0 && (game.screen === "flight" || game.lessons) ? document.activeElement : null;
+    const focus = document.activeElement;
+    // 「继续」在冒泡前恢复焦点，方向键则保留原焦点。只认本次真正点中的控件及其图标。
+    if (event.detail > 0 && focus && !event.composedPath().includes(focus)) return;
+    mouseFocus = event.detail > 0 && (game.screen === "flight" || game.lessons) ? focus : null;
   }, { signal });
   window.addEventListener("keydown", event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
