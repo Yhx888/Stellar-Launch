@@ -1,6 +1,8 @@
 import type { GameEvent, Screen } from "../game/application";
-import type { ControlInput } from "../simulation/types";
+import type { ControlInput, FlightState } from "../simulation/types";
+import { MOON_LANDING_SPEED_LIMIT } from "../simulation/flight";
 import { byId } from "./hud";
+import { createLessonPanel } from "./lessons";
 
 const notices: Record<Exclude<GameEvent, "ignited" | "restarted" | "guide">, [string, number?]> = {
   enteredOrbit: ["稳定轨道 · 自由飞行"],
@@ -8,8 +10,11 @@ const notices: Record<Exclude<GameEvent, "ignited" | "restarted" | "guide">, [st
   landed: ["月面软着陆成功 · 任务完成", 6000],
   recovered: ["航迹已恢复至最近检查点", 3200],
   restored: ["已返回最近检查点"],
-  lastStage: ["已是最末级 · 无需再分离"],
+  lastStage: ["已是末级，按 X 控制发动机"],
   separated: ["级段分离完成"],
+  gearOpened: ["正在展开起落架", 1500],
+  gearClosed: ["正在收起起落架", 1500],
+  cutoff: ["末级发动机已关机", 1700],
   automatic: ["自动驾驶已接管"],
   takeoverUnavailable: ["当前航迹无法接管，保持手动。按 R 恢复检查点", 4500],
   manual: ["已切换手动驾驶"],
@@ -20,7 +25,7 @@ const notices: Record<Exclude<GameEvent, "ignited" | "restarted" | "guide">, [st
 export function createShell(unlocked: boolean) {
   const notice = byId("notice");
   const gate = byId("launch-gate");
-  const menus = { title: gate, pause: byId("pause-menu"), help: byId("help-menu") };
+  const menus = { title: gate, pause: byId("pause-menu"), help: byId("help-menu"), lessons: byId("lessons-menu") };
   let previousScreen: Screen | undefined;
   let returnFocus: HTMLElement | null = null;
   const map = byId("map-button");
@@ -42,10 +47,15 @@ export function createShell(unlocked: boolean) {
     timer = window.setTimeout(dismiss, duration);
   }
 
-  function report(event: GameEvent, stageName: string, atPad = false): void {
+  function report(event: GameEvent, stageName: string, atPad = false, impact?: FlightState["contact"]): void {
+    if (event === "orbit") byId("orbit-button").hidden = false;
     if (event === "restarted" || event === "guide") {
+      if (event === "restarted") returnFocus = null;
       dismiss();
       notice.textContent = "";
+    } else if (event === "recovered" && impact) {
+      const speed = Math.hypot(impact.descent, impact.drift).toFixed(2);
+      notify(`触月 ${speed} m/s，超过 ${MOON_LANDING_SPEED_LIMIT} m/s。已恢复检查点。`, 6000);
     } else if (event === "recovered" && atPad) notify("已返回发射台，按 Space 重新点火", 4500);
     else if (event === "ignited") notify(stageName + "点火");
     else notify(...notices[event]);
@@ -57,13 +67,24 @@ export function createShell(unlocked: boolean) {
       gate.classList.toggle("hidden", screen !== "title");
       menus.pause.hidden = screen !== "pause";
       menus.help.hidden = screen !== "help";
+      menus.lessons.hidden = screen !== "lessons";
       // aria-modal 本身不会阻止 Tab 进入弹窗下方的驾驶按钮。
       for (const child of byId("game-shell").children) {
         (child as HTMLElement).inert = screen !== "flight" && child !== menus[screen];
       }
-      if (screen === "help") byId("close-help-button").focus();
+      if (previousScreen === "lessons") byId<HTMLDetailsElement>("flight-details").open = false;
+      if (screen === "help") {
+        byId("close-help-label").textContent = previousScreen === "title" ? "开始驾驶" : "返回驾驶";
+        byId("close-help-button").focus();
+      }
+      if (screen === "lessons") byId("lesson-play").focus();
+      if (screen === "title" && previousScreen) {
+        returnFocus = null;
+        byId<HTMLDetailsElement>("flight-details").open = false;
+        byId(previousScreen === "lessons" ? "lessons-button" : "enter-button").focus();
+      }
       if (screen === "pause") byId("resume-button").focus();
-      if (screen === "flight") returnFocus?.focus();
+      if (screen === "flight") (returnFocus ?? byId("space-canvas")).focus();
       previousScreen = screen;
     }
     pause.title = screen === "pause" ? "继续" : "暂停";
@@ -73,11 +94,12 @@ export function createShell(unlocked: boolean) {
     map.setAttribute("aria-pressed", String(mapMode));
     map.setAttribute("aria-label", map.title);
     byId("map-mode-label").textContent = mapMode ? "火箭" : "模拟";
-    byId("key-up").classList.toggle("active", controls.throttleUp);
-    byId("key-down").classList.toggle("active", controls.throttleDown);
-    byId("key-left").classList.toggle("active", controls.turnLeft);
-    byId("key-right").classList.toggle("active", controls.turnRight);
+    const flying = screen === "flight";
+    byId("key-up").classList.toggle("active", flying && controls.throttleUp);
+    byId("key-down").classList.toggle("active", flying && controls.throttleDown);
+    byId("key-left").classList.toggle("active", flying && controls.turnLeft);
+    byId("key-right").classList.toggle("active", flying && controls.turnRight);
   }
 
-  return { update, report, dismiss, notify };
+  return { update, report, dismiss, notify, showLesson: createLessonPanel() };
 }

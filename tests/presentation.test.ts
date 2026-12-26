@@ -109,6 +109,18 @@ describe("界面数据", () => {
     expect(guidance.detail).toContain("Space");
   });
 
+  test("延迟分离一级已经有足够远地点时，先滑行而不提示连续按两次空格", () => {
+    const base = createInitialFlightState(rocketConfig, "continuous");
+    const state = { ...base, altitude: 38_734, ignited:true, throttle:1,
+      orbit:{ ...base.orbit, apoapsis:183_270 }, velocity: { x:0, y:1700 } };
+    const cue = flightGuidance(state, "ASCENT", false);
+    expect(cue.coast).toBe(true);
+    expect(cue.stage).toBe(true);
+    expect(cue.detail).toMatch(/分离|抛弃/);
+    expect(cue.detail).toContain("滑行");
+    expect(cue.detail).not.toContain("再按一次");
+  });
+
   test("自动驾驶在二级分离后的滑行期间不会宣称正在加速抬升近地点", () => {
     const base = createInitialFlightState(rocketConfig);
     const state = { ...base, currentStage: 2, altitude: 107_000, ignited: true, throttle: 0,
@@ -153,6 +165,16 @@ describe("界面数据", () => {
     expect(guide(true).detail).toContain("13 秒");
     expect(guide(true).detail).toContain("返回火箭视角");
     expect(guide(true).detail).not.toContain("查看全局航线");
+  });
+
+  test("月球高空修正横移时不提前宣称已在减速", () => {
+    const base=createInitialFlightState(rocketConfig,"continuous");
+    const moon=moonPosition(9876,"continuous"), v=moonVelocity(9876,"continuous");
+    const state={ ...base,elapsed:9876,position:{x:moon.x,y:moon.y+MOON.radius+1_291_700},
+      velocity:{x:v.x-267,y:v.y-1816},throttle:.0014,ignited:true };
+    const guide=flightGuidance(state,"FREE_FLIGHT",true,"DESCENT");
+    expect(guide.detail).not.toContain("正在减速");
+    expect(guide.title).toContain("进近");
   });
 
   test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {

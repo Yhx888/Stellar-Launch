@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import * as THREE from "three";
 import { planet, terrainScales } from "../src/render/planet";
 import { globeArt, moonBasins, moonSeaReach, landmasses } from "../src/render/planetArt";
-import { EARTH_RADIUS, MAP_SCALE, rocketVisualCenterY, stageBottomY, flightWindow } from "../src/render/framing";
+import { EARTH_RADIUS, MAP_SCALE, rocketVisualCenterY, stageBottomY, ROCKET_VIEW_HEIGHT } from "../src/render/framing";
 import { landingGear } from "../src/render/rocket";
 import { MOON } from "../src/simulation/physics";
 
@@ -60,7 +60,7 @@ test("由近地山海过渡到轨道云带，低轨放大不会使高山重新�
   const { uniforms } = disc.material;
   const camera = new THREE.OrthographicCamera();
   const draw = (altitude: number, zoom = 1) => {
-    const extent = flightWindow(altitude,false)/EARTH_RADIUS/zoom;
+    const extent = ROCKET_VIEW_HEIGHT/EARTH_RADIUS/zoom;
     uniforms.extent!.value = extent;
     camera.position.set(0, EARTH_RADIUS+altitude*MAP_SCALE, 150);
     camera.top = extent*EARTH_RADIUS/2;
@@ -107,7 +107,7 @@ test("着陆腿在暖白月壤上有深色结构线，接地阴影覆盖脚垫�
       uniforms.extent!.value = .00033/zoom;
       disc.onBeforeRender(renderer, new THREE.Scene(), new THREE.OrthographicCamera(),
         disc.geometry, disc.material, new THREE.Group());
-      expect(uniforms.footprint!.value * 768 / zoom).toBeCloseTo(46,4);
+      expect(uniforms.footprint!.value * 768 / zoom).toBeCloseTo(64,4);
     }
   } finally {
     releaseDisc(disc);
@@ -122,6 +122,8 @@ test("接地标记在不同视口覆盖两只着陆脚垫，远景不显示接�
   const { uniforms } = disc.material;
   const halfWidth = new THREE.Box3().setFromObject(gear).max.x * 56 / (rocketVisualCenterY(2) - stageBottomY(2));
   try {
+    expect(halfWidth).toBeGreaterThanOrEqual(55);
+    expect(halfWidth).toBeLessThanOrEqual(60);
     for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900]] as const) {
       const renderer = { getSize: (out: THREE.Vector2) => out.set(width, height) } as THREE.WebGLRenderer;
       const draw = () => disc.onBeforeRender(renderer, new THREE.Scene(), new THREE.OrthographicCamera(),

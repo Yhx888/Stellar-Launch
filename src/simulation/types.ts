@@ -26,7 +26,7 @@ export interface OrbitalElements {
   stable: boolean;
 }
 
-export type GravityModel = "patched" | "perturbed";
+export type GravityModel = "continuous" | "patched" | "perturbed";
 
 export interface Motion {
   /** 早期记录没有此字段，按地月摄动模型回放。 */
@@ -62,6 +62,10 @@ export interface FlightState extends Motion {
   detached?: DetachedStage;
   /** 两次分离间隔很短时，一级仍在镜头范围内。 */
   earlierStage?: DetachedStage;
+  /** 未设置时按月面高度自动展开，手动收放从当时的真实开度接续。 */
+  gear?: "open" | "closed";
+  gearFrom?: number;
+  gearStart?: number;
   contact?: { descent: number; drift: number; tilt: number };
   altitude: number;
   acceleration: number;

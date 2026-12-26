@@ -144,7 +144,7 @@ test("缩放上下限和无效输入不会让镜头失去可恢复的合法取�
   camera.zoomBy(1e-100);
   camera.zoomBy(1e-100, 320, 70, map);
   camera.advance(Infinity);
-  expect(camera.rocketZoom).toBe(.45);
+  expect(camera.rocketZoom).toBeCloseTo(320/120_000_000, 12);
   expect(camera.manualMap!.range).toBe(26_000);
 });
 

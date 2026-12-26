@@ -18,15 +18,19 @@
         <div class="bay"></div>
       </div>
       <div id="map-grid" aria-hidden="true" hidden></div>
-      <canvas id="space-canvas" role="img" aria-label="二维侧视火箭发射与地月航线" aria-busy="true"></canvas>
+      <canvas id="space-canvas" tabindex="-1" role="img" aria-label="二维侧视火箭发射与地月航线" aria-busy="true"></canvas>
       <div class="lunar-arch" aria-hidden="true"></div>
-      <div class="paper-grain" aria-hidden="true"></div>
+      <div id="ship-reticle" aria-hidden="true" hidden>
+        <svg viewBox="0 0 28 28" fill="none"><path d="M9 4H4v5m0 10v5h5m10 0h5v-5m0-10V4h-5"/></svg>
+      </div>
       <div id="ap" class="map-marker" hidden></div>
       <div id="pe" class="map-marker" hidden></div>
       <div id="encounter" class="map-marker" hidden></div>
-      <div id="path-extension" aria-hidden="true" hidden></div>
+      <div id="path-extension" class="path-tip" aria-hidden="true" hidden></div>
+      <div id="burn-extension" class="path-tip" aria-hidden="true" hidden></div>
       <div id="survey" hidden>
         <div id="velocity-vector" aria-hidden="true" hidden></div>
+        <div id="burn-contact" aria-hidden="true" hidden></div>
         <div id="ship-label" class="reading ship" hidden></div>
         <div id="earth-label" class="reading planet" hidden></div>
         <div id="moon-label" class="reading planet" hidden></div>
@@ -34,22 +38,32 @@
         <div id="impact-label" class="reading event" hidden></div>
         <div id="ship-bearing" hidden>火箭</div>
       </div>
-      <header class="top-bar">
-        <h1 class="brand">星辰发射台</h1>
-        <div class="mission-status" aria-live="polite">
-          <span id="phase-index">01</span>
-          <div>
-            <p id="flight-mode">手动驾驶</p>
-            <strong id="phase-name">发射准备</strong>
+      <div class="flight-panel">
+        <header class="top-bar">
+          <h1 class="brand">星辰发射台</h1>
+          <div class="mission-status" aria-live="polite">
+            <span id="phase-index">01</span>
+            <div>
+              <p id="flight-mode">手动驾驶</p>
+              <strong id="phase-name">发射准备</strong>
+            </div>
           </div>
-        </div>
-        <div class="flight-timer" aria-label="任务时间">T + <time id="mission-clock">00:00:00</time></div>
-        <div class="mission-progress" aria-hidden="true">
-          <i class="active"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-        </div>
-      </header>
+          <div class="flight-timer" aria-label="任务时间"><span>任务时间</span><time id="mission-clock">00:00:00</time></div>
+          <div class="mission-progress" aria-hidden="true">
+            <i class="active"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </header>
 
-      <div class="readouts">
+        <aside class="stage-stack" aria-label="火箭级段">
+          <span>级段</span>
+          <ol>
+            <li data-stage="0" class="active">I</li>
+            <li data-stage="1">II</li>
+            <li data-stage="2">III</li>
+          </ol>
+          <span id="vehicle-mass" title="火箭总质量">83 t</span>
+        </aside>
+
         <aside class="telemetry" aria-label="飞行遥测">
           <h2>地心参考系</h2>
           <dl>
@@ -59,7 +73,7 @@
             <div><dt>远地点</dt><dd id="apoapsis">--</dd></div>
             <div><dt>近地点</dt><dd id="periapsis">--</dd></div>
           </dl>
-          <details>
+          <details id="flight-details">
             <summary>详细遥测</summary>
             <dl>
               <div><dt>加速度</dt><dd id="acceleration">0.0 m/s²</dd></div>
@@ -69,34 +83,53 @@
             </dl>
           </details>
         </aside>
-        <div id="map-legend" hidden>
-          <span>当前弹道</span>
-          <small id="path-status" hidden></small>
-          <button id="burn-legend" aria-pressed="false" hidden></button>
-        </div>
-        <nav class="view-tools" aria-label="镜头控制">
-          <div><span id="view-name">火箭视角</span><small id="view-status">锁定 · 100%</small></div>
-          <div class="zoom-row">
-            <button id="zoom-out" title="缩小（−）" aria-label="缩小" aria-keyshortcuts="-"><i data-lucide="minus"></i></button>
-            <button id="zoom-in" title="放大（+）" aria-label="放大" aria-keyshortcuts="+"><i data-lucide="plus"></i></button>
-            <button id="fit-view" title="复位取景（F）" aria-label="复位取景" aria-keyshortcuts="F"><i data-lucide="scan"></i><span id="fit-label">复位</span></button>
+
+        <aside id="lunar-data" hidden aria-label="月面读数">
+          <h2 id="lunar-title">月面参考系</h2>
+          <dl>
+            <div><dt id="height-label">离地</dt><dd id="lunar-height"></dd></div>
+            <div><dt>下降</dt><dd id="lunar-descent"></dd></div>
+            <div><dt>横移</dt><dd id="lunar-drift"></dd></div>
+          </dl>
+          <p id="gear-warning" role="status" hidden></p>
+        </aside>
+
+        <aside id="transfer-data" hidden aria-label="奔月机动参考">
+          <dl>
+            <div><dt title="按任务时钟估计进入奔月点火范围的时间">点火窗口（任务时）</dt><dd id="transfer-clock"></dd></div>
+            <div><dt title="沿当前速度方向瞬时加速的估计值。实际关机时机以触月预报为准">参考增速</dt><dd id="transfer-speed"></dd></div>
+          </dl>
+        </aside>
+
+        <section class="objective-guide" aria-live="polite">
+          <kbd id="guide-key" hidden></kbd>
+          <span id="guide-caption">下一目标</span>
+          <strong id="guide-title">点火升空</strong>
+          <p id="guide-detail">按 Space 以满推力点火。</p>
+        </section>
+
+        <div class="readouts">
+          <div id="map-legend" hidden>
+            <span title="假设从现在开始不再提供推力">关机弹道</span>
+            <span id="trail-legend" title="飞船已经飞过的路线">实飞航迹</span>
+            <small id="path-status" hidden></small>
+            <button id="burn-legend" aria-pressed="false" hidden></button>
           </div>
-          <div id="map-scale" hidden><i></i><span id="scale-text"></span></div>
-        </nav>
+          <nav class="view-tools" aria-label="镜头控制">
+            <div><span id="view-name">火箭视角</span><small id="view-status" title="当前竖向视野与镜头倍率">320 m · 100%</small></div>
+            <div class="zoom-row">
+              <button id="zoom-out" title="缩小（−）" aria-label="缩小" aria-keyshortcuts="-"><i data-lucide="minus"></i></button>
+              <button id="zoom-in" title="放大（+）" aria-label="放大" aria-keyshortcuts="+"><i data-lucide="plus"></i></button>
+              <button id="body-view" title="拉远看最近的天体（B）" aria-label="拉远看最近的天体" aria-keyshortcuts="B">天体</button>
+              <button id="fit-view" title="复位取景（F）" aria-label="复位取景" aria-keyshortcuts="F"><i data-lucide="scan"></i><span id="fit-label">复位</span></button>
+            </div>
+            <div id="map-scale" hidden><i></i><span id="scale-text"></span></div>
+          </nav>
+        </div>
+        <div id="notice" class="notice" aria-live="polite"></div>
       </div>
 
-      <aside class="stage-stack" aria-label="火箭级段">
-        <span>级段</span>
-        <ol>
-          <li data-stage="0" class="active">I</li>
-          <li data-stage="1">II</li>
-          <li data-stage="2">III</li>
-        </ol>
-        <span id="vehicle-mass" title="火箭总质量">83 t</span>
-      </aside>
-
       <nav class="tool-rail" aria-label="飞行工具">
-        <button id="stage-button" title="点火或分级（Space）" aria-label="点火或分级" aria-keyshortcuts="Space"><i data-lucide="rocket"></i></button>
         <button id="autopilot-button" title="自动驾驶（A）" aria-label="切换自动驾驶" aria-keyshortcuts="A" aria-pressed="false"><i data-lucide="gauge"></i><span>自动</span></button>
         <button id="pause-button" title="暂停" aria-label="暂停" aria-keyshortcuts="Escape"><i data-lucide="pause"></i></button>
         <button id="time-button" title="时间倍率（T）" aria-label="切换时间倍率" aria-keyshortcuts="T"><i data-lucide="fast-forward"></i><span id="time-value">1×</span></button>
@@ -104,47 +137,93 @@
         <button id="help-button" title="飞行指引" aria-label="打开飞行指引"><i data-lucide="circle-help"></i></button>
       </nav>
 
-      <section class="control-deck" aria-label="手动控制状态">
-        <div class="direction-pad" aria-hidden="true">
-          <span id="key-up" class="key up">↑</span>
-          <span id="key-left" class="key left">←</span>
-          <span id="key-down" class="key down">↓</span>
-          <span id="key-right" class="key right">→</span>
-        </div>
-        <div class="flight-trim">
-          <div class="pitch-gauge"><span>俯仰</span><strong id="pitch">90°</strong><small id="pitch-target" hidden></small></div>
-          <div class="throttle-gauge">
-            <span>油门</span>
-            <strong id="throttle-value">0%</strong>
-            <div><i id="throttle-fill"></i></div>
+      <section class="control-deck" aria-label="驾驶台">
+        <div class="flight-trim" aria-label="姿态与油门读数">
+          <div class="trim-reading">
+            <span>俯仰</span><strong id="pitch">90°</strong><small id="pitch-target" hidden></small>
+          </div>
+          <div class="trim-reading">
+            <span>油门</span><strong id="throttle-value">0%</strong>
+            <div class="throttle-track"><i id="throttle-fill"></i></div>
           </div>
         </div>
+        <div class="deck-keys">
+          <div class="pitch-gauge">
+            <button id="key-left" class="key left" type="button" title="逆时针旋转（←）" aria-label="逆时针旋转" aria-keyshortcuts="ArrowLeft"><i data-lucide="rotate-ccw"></i><span>左转</span></button>
+            <button id="key-right" class="key right" type="button" title="顺时针旋转（→）" aria-label="顺时针旋转" aria-keyshortcuts="ArrowRight"><i data-lucide="rotate-cw"></i><span>右转</span></button>
+          </div>
+          <div class="throttle-gauge">
+            <button id="key-down" class="key down" type="button" title="降低油门（↓）" aria-label="降低油门" aria-keyshortcuts="ArrowDown"><i data-lucide="arrow-down"></i><span>收油</span></button>
+            <button id="key-up" class="key up" type="button" title="提高油门（↑）" aria-label="提高油门" aria-keyshortcuts="ArrowUp"><i data-lucide="arrow-up"></i><span>加油</span></button>
+          </div>
+          <button id="gear-button" type="button" title="展开起落架（G）" aria-label="展开起落架" aria-pressed="false" aria-keyshortcuts="G" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 4h6l1 9H8z"/>
+              <path class="gear-legs" d="M8.5 9 4 18m11.5-9 4.5 9M2 19h4m12 0h4M6 14h3m6 0h3"/>
+            </svg>
+            <span id="gear-action">放腿</span>
+          </button>
+          <button id="stage-button" type="button" data-action="点火" title="点火（Space）" aria-label="点火" aria-keyshortcuts="Space">
+            <i data-lucide="rocket" aria-hidden="true"></i>
+            <i data-lucide="chevrons-up-down" aria-hidden="true"></i>
+            <i data-lucide="power" aria-hidden="true"></i>
+            <i data-lucide="rotate-cw" aria-hidden="true"></i>
+            <span id="stage-action">点火</span>
+          </button>
+        </div>
       </section>
 
-      <div id="notice" class="notice" aria-live="polite">等待点火</div>
-
-      <aside id="lunar-data" hidden aria-label="月面读数">
-        <h2 id="lunar-title">月面参考系</h2>
-        <dl>
-          <div><dt id="height-label">离地</dt><dd id="lunar-height"></dd></div>
-          <div><dt>下降</dt><dd id="lunar-descent"></dd></div>
-          <div><dt>横移</dt><dd id="lunar-drift"></dd></div>
-        </dl>
-      </aside>
-      <section class="objective-guide" aria-live="polite">
-        <kbd id="guide-key" hidden></kbd>
-        <span id="guide-caption">下一目标</span>
-        <strong id="guide-title">点火升空</strong>
-        <p id="guide-detail">按 Space 以满推力点火。</p>
-      </section>
+      <nav class="landing-actions" aria-label="着陆后操作">
+        <button id="land-recover" title="返回最近检查点（R）" aria-keyshortcuts="R"><i data-lucide="orbit"></i><span id="land-recover-label">返回轨道</span></button>
+        <button id="land-restart"><i data-lucide="refresh-cw"></i>重新发射</button>
+        <button id="land-home"><i data-lucide="house"></i>返回首页</button>
+      </nav>
 
       <section id="launch-gate" class="launch-gate">
         <span id="launch-status" role="status">正在准备发射台</span>
         <h2>星辰发射台</h2>
         <div class="launch-actions">
           <button id="enter-button">进入发射台</button>
+          <button id="lessons-button" class="secondary-action" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M10 7.6 16.6 12 10 16.4Z"/></svg>飞行课堂
+          </button>
           <button id="orbit-button" class="secondary-action" hidden>返回轨道</button>
         </div>
+      </section>
+
+      <section id="lessons-menu" role="dialog" aria-modal="true" aria-labelledby="class-title" hidden>
+        <header>
+          <h2 id="class-title">飞行课堂</h2>
+          <button id="lesson-home" aria-keyshortcuts="Escape" title="返回首页（Esc）">返回首页</button>
+        </header>
+        <nav aria-label="选择课程">
+          <button id="lesson-1"><small>01</small>点火升空</button>
+          <button id="lesson-2"><small>02</small>重力转弯</button>
+          <button id="lesson-3"><small>03</small>分级滑行</button>
+          <button id="lesson-4"><small>04</small>读懂轨迹</button>
+          <button id="lesson-5"><small>05</small>稳定入轨</button>
+          <button id="lesson-6"><small>06</small>接管恢复</button>
+          <button id="lesson-7"><small>07</small>奔向月球</button>
+          <button id="lesson-8"><small>08</small>月面着陆</button>
+        </nav>
+        <div class="lesson-caption" aria-live="polite" aria-atomic="true">
+          <div><small id="lesson-number"></small><span id="lesson-rate"></span><kbd id="lesson-key"></kbd></div>
+          <strong id="lesson-title"></strong>
+          <p id="lesson-detail"></p>
+        </div>
+        <div class="lesson-track" aria-hidden="true"><i id="lesson-progress"></i></div>
+        <div class="lesson-playback">
+          <button id="lesson-play" title="播放或暂停演示（空格）" aria-keyshortcuts="Space">
+            <i data-lucide="pause"></i><i data-lucide="play"></i><span id="lesson-play-label">暂停</span>
+          </button>
+          <time id="lesson-time"></time>
+          <button id="lesson-replay" aria-label="从头播放本节" title="从头播放本节"><i data-lucide="rotate-ccw"></i></button>
+        </div>
+        <footer>
+          <button id="lesson-next" aria-keyshortcuts="ArrowRight" title="下一课（→）">下一课</button>
+          <button id="lesson-practice">去发射台</button>
+        </footer>
+        <p class="lesson-hint">← → 换课　空格 暂停　Esc 返回</p>
       </section>
 
       <section id="pause-menu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
@@ -155,6 +234,7 @@
           <button id="resume-button"><i data-lucide="play"></i><span>继续</span></button>
           <button id="recover-button"><i data-lucide="rotate-ccw"></i><span>检查点</span></button>
           <button id="restart-button"><i data-lucide="refresh-cw"></i><span>重新发射</span></button>
+          <button id="home-button" title="结束本次飞行，返回首页"><i data-lucide="house"></i><span>返回首页</span></button>
         </div>
       </section>
 
@@ -171,16 +251,16 @@
           <circle cx="300" cy="40" r="24" opacity=".55"/>
         </svg>
         <p id="help-title">飞行手册</p>
-        <h2>按 Space 发射，或按 A 自动登月</h2>
+        <h2>进入驾驶后，按 Space 发射或按 A 自动登月</h2>
         <div class="control-guide">
-          <div><kbd>Space</kbd><strong>点火与分级</strong><span>满推力起飞。升至 35&nbsp;km 和 105&nbsp;km 时，各按一次分离。等点火提示再按一次。</span></div>
-          <div><kbd>←</kbd> <kbd>→</kbd><strong>调整姿态</strong><span>升至 2 km 后向右转。按住亮起的方向键，提示消失就松开，火箭还会再转一点。</span></div>
-          <div><kbd>↑</kbd> <kbd>↓</kbd><strong>调整油门</strong><span>跟随提示收油、滑行或加速。近地点升至 100 km，偏心率低于 0.12 即可稳定入轨。</span></div>
-          <div><kbd>A</kbd><strong>自动登月</strong><span>从点火到月面约五分钟。按任意方向键接管，想交还驾驶时再按 A。</span></div>
-          <div><kbd>M</kbd> <kbd>F</kbd> <kbd>T</kbd><strong>视角与时间倍率</strong><span>滚轮缩放，M 切入模拟视角，拖动平移，F 复位。点「推力预估」看橙线。手动入轨后按 T 调速。</span></div>
-          <div><kbd>R</kbd> <kbd>Esc</kbd><strong>恢复与暂停</strong><span>按 R 回到检查点。按 Esc 暂停或重新发射。触月时相对速度需在 18 m/s 以内。</span></div>
+          <div><kbd>Space</kbd> <kbd>X</kbd><strong>点火与分级</strong><span>空格满推力起飞。升至 35 和 105 km 时各分离一级，等提示再点火。三级点火后用 X 关机或重启。</span></div>
+          <div><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd><strong>俯仰与油门</strong><span>左右转向，上下调油门。也可以用鼠标按住驾驶台亮起的按钮，提示消失就松开。</span></div>
+          <div><kbd>G</kbd><strong>月面着陆</strong><span>接近月面会自动放腿。三级可按 G 收放起落架。减小横移，接地时相对月速不超过 18 m/s。</span></div>
+          <div><kbd>A</kbd><strong>自动登月</strong><span>从点火到月面约五分钟。方向键、分级和收放腿都会切回手动 1×。再按 A 交还驾驶。</span></div>
+          <div><kbd>M</kbd> <kbd>B</kbd> <kbd>F</kbd> <kbd>T</kbd><strong>视角与时间倍率</strong><span>滚轮缩放，B 拉远看天体，F 复位。按 M 切到模拟视角拖动查看轨迹。点「推力预估」看橙线。入轨后按 T 调速。</span></div>
+          <div><kbd>R</kbd> <kbd>Esc</kbd><strong>入轨与恢复</strong><span>近地点达到 100 km，偏心率低于 0.12 即可稳定入轨。按 R 回到检查点，按 Esc 暂停或重新发射。</span></div>
         </div>
-        <button id="close-help-button"><i data-lucide="play"></i><span>返回驾驶</span></button>
+        <button id="close-help-button"><i data-lucide="play"></i><span id="close-help-label">开始驾驶</span></button>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

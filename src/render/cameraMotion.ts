@@ -1,4 +1,5 @@
 import type { Vector2 } from "../simulation/types";
+import { ROCKET_VIEW_METRES } from "./framing";
 
 export interface CameraViewport {
   center: Vector2;
@@ -26,6 +27,7 @@ class Zoom {
   private target = 1;
   private start = 1;
   private distance = 0;
+  private duration = DURATION;
   private tangent = 0;
   private speed = 0;
   private elapsed = 0;
@@ -50,6 +52,8 @@ class Zoom {
     this.start = this.value;
     this.target = target;
     this.distance = Math.log(target / this.value);
+    // 从天体尺度回到近景跨越五个数量级，留出足够帧数看清连续变化。
+    this.duration = Math.max(DURATION, Math.min(1.15, Math.abs(this.distance) * .094));
     // 继承当前速度，同时限制切线斜率，保证整段单调且不越过目标。
     this.tangent = this.distance * clamp(this.speed / this.distance, 0, 3);
     this.elapsed = 0;
@@ -58,8 +62,8 @@ class Zoom {
   advance(dt: number) {
     if (!this.moving) return;
     this.elapsed += dt;
-    if (this.elapsed >= DURATION) return this.snap(this.target);
-    const t = this.elapsed / DURATION, u = 1 - t;
+    if (this.elapsed >= this.duration) return this.snap(this.target);
+    const t = this.elapsed / this.duration, u = 1 - t;
     this.value = this.start * Math.exp(this.distance * t * t * (3 - 2 * t) + this.tangent * t * u * u);
     this.speed = u * (6 * this.distance * t + this.tangent * (1 - 3 * t));
   }
@@ -77,6 +81,12 @@ export class CameraMotion {
   get manualMap() { return this.free; }
   get fitting() { return this.fit !== undefined; }
   get moving() { return this.fitting || this.rocket.moving || this.range.moving; }
+
+  frameBody(metres: number): void {
+    if (metres > 0 && Number.isFinite(metres)) {
+      this.rocket.to(clamp(ROCKET_VIEW_METRES / metres, ROCKET_VIEW_METRES / 120_000_000, 3));
+    }
+  }
 
   beginFit(): void {
     if (!this.free || this.fit) return;
@@ -109,7 +119,7 @@ export class CameraMotion {
 
   zoomBy(factor: number, x = 0, y = 0, view?: CameraViewport): void {
     if (!Number.isFinite(factor) || factor <= 0 || factor === 1 || !Number.isFinite(x + y)) return;
-    if (!view) return this.rocket.by(factor, .45, 3);
+    if (!view) return this.rocket.by(factor, ROCKET_VIEW_METRES / 120_000_000, 3);
     if (!valid(view, x, y)) return;
     const center = this.free ?? view.center;
     const range = this.free?.range ?? view.range;

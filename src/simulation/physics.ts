@@ -1,4 +1,4 @@
-import type { FlightState, Vector2 } from "./types";
+import type { FlightState, GravityModel, Vector2 } from "./types";
 import { add, magnitude, scale } from "./vector";
 
 export const EARTH = {
@@ -23,15 +23,23 @@ export const MOON = {
 // 箭体姿态角速度的指数阻尼系数，飞行积分与轨迹预测共用同一来源
 export const ANGULAR_DAMPING = 0.82;
 
-export function moonPosition(time: number): Vector2 {
-  const angle = MOON.initialAngle + MOON.angularSpeed * time;
+// 新模型的地月相对圆轨道由两体总引力决定。两个历史模型保留录制时的角速度。
+const relativeRate = -Math.sqrt((EARTH.mu+MOON.mu)/MOON.orbitRadius**3);
+
+export function moonRate(model?: GravityModel) {
+  return model === "continuous" ? relativeRate : MOON.angularSpeed;
+}
+
+export function moonPosition(time: number, model?: GravityModel): Vector2 {
+  const angle = MOON.initialAngle + moonRate(model) * time;
   return { x: Math.cos(angle) * MOON.orbitRadius, y: Math.sin(angle) * MOON.orbitRadius };
 }
 
 /** 月球公转速度矢量（moonPosition 的解析导数），软着陆判定与月面 HUD 共用 */
-export function moonVelocity(time: number): Vector2 {
-  const angle = MOON.initialAngle + MOON.angularSpeed * time;
-  const speed = MOON.angularSpeed * MOON.orbitRadius;
+export function moonVelocity(time: number, model?: GravityModel): Vector2 {
+  const rate = moonRate(model);
+  const angle = MOON.initialAngle + rate * time;
+  const speed = rate * MOON.orbitRadius;
   return { x: -Math.sin(angle) * speed, y: Math.cos(angle) * speed };
 }
 
@@ -57,8 +65,8 @@ export function moonInfluenceWeight(distanceToMoonCenter: number): number {
  * 地心非惯性系下的月球第三体摄动：直接项减去月球对地心的间接项，
  * 飞出影响球后仍按距离平方衰减。
  */
-export function moonPerturbationAcceleration(position: Vector2, time: number): Vector2 {
-  const moon = moonPosition(time);
+export function moonPerturbationAcceleration(position: Vector2, time: number, model?: GravityModel): Vector2 {
+  const moon = moonPosition(time,model);
   const toMoon = { x: moon.x - position.x, y: moon.y - position.y };
   const distance = magnitude(toMoon);
   if (distance < 1) return { x: 0, y: 0 };
@@ -67,12 +75,12 @@ export function moonPerturbationAcceleration(position: Vector2, time: number): V
   return add(direct, indirect);
 }
 
-export function totalGravityAcceleration(position: Vector2, time: number): Vector2 {
-  return add(gravityAcceleration(position), moonPerturbationAcceleration(position, time));
+export function totalGravityAcceleration(position: Vector2, time: number, model?: GravityModel): Vector2 {
+  return add(gravityAcceleration(position), moonPerturbationAcceleration(position, time, model));
 }
 
-export function distanceToMoonSurface(position: Vector2, time: number): number {
-  const moon = moonPosition(time);
+export function distanceToMoonSurface(position: Vector2, time: number, model?: GravityModel): number {
+  const moon = moonPosition(time,model);
   return magnitude({ x: position.x - moon.x, y: position.y - moon.y }) - MOON.radius;
 }
 

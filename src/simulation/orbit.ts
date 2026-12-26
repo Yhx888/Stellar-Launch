@@ -370,20 +370,29 @@ export function predictCoast(
   return { points, encounterTime };
 }
 
+function reverseTimes(state: Motion) {
+  if (state.gravityModel === "continuous" && relativeMotion(state, "moon").gap + MOON.radius < MOON_SOI_RADIUS) {
+    return [state.elapsed];
+  }
+}
+
 /** 接近逃逸时半长轴趋向无穷。沿当前位置向后按半径采样，避免用偏近点角做大数相减。 */
-function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements): Vector2[] {
+function departureArc(position: Vector2, velocity: Vector2, orbit: OrbitalElements, times?: number[]): Vector2[] {
   const r = magnitude(position);
   const h = position.x * velocity.y - position.y * velocity.x;
   const p = h * h / EARTH.mu;
   const anomaly = (radius: number) => Math.acos(Math.max(-1, Math.min(1, (p / radius - 1) / orbit.eccentricity)));
   const start = anomaly(r);
+  const epoch = times ? times[0]! - timeFromPeriapsis(start, orbit.eccentricity, p, EARTH.mu) : 0;
   const angle = Math.atan2(position.y, position.x);
   const end = EARTH.radius + Math.max(0, orbit.periapsis);
   const points = [position];
   for (let i = 1; i <= 64; i++) {
     const radius = end + (r - end) * (1 - i / 64) ** 2;
-    const theta = angle + Math.sign(h) * (anomaly(radius) - start);
+    const f = anomaly(radius);
+    const theta = angle + Math.sign(h) * (f - start);
     points.push({ x: radius * Math.cos(theta), y: radius * Math.sin(theta) });
+    times?.push(epoch + timeFromPeriapsis(f, orbit.eccentricity, p, EARTH.mu));
   }
   return points;
 }
@@ -428,38 +437,67 @@ export function mapOrbit(
   const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
   let forward: Trajectory | undefined;
   const transfer = ap >= MOON.orbitRadius - MOON_SOI_RADIUS && pe <= MOON.orbitRadius + MOON_SOI_RADIUS;
+  const continuous = state.gravityModel === "continuous";
+  // 稳定近地等待期间保留一圈瞬时轨道指引。转移和低近地点轨道按两颗天体的引力逐步外推。
+  if (continuous && orbit.stable && orbit.apoapsis <= 2_000_000) return ellipse(state, a, e, EARTH.mu, true);
   // 主线上升段保留地表两交点。再入和短点火后按实际阻力预报，避免低近地点假闭合。
   const descending = dot(position, velocity) < 0;
   const reentry = vehicle && (state.aerodynamics
     ? orbit.periapsis < 100_000 && (descending || afterBurn || orbit.periapsis >= 0)
     : orbit.periapsis < 0 && descending && magnitude(position) < EARTH.radius + EARTH.atmosphereHeight);
-  if (transfer || !Number.isFinite(a) || reentry) {
+  if (continuous || transfer || !Number.isFinite(a) || reentry) {
     const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
     const local = lunarEllipse(state);
     if (local) return { ...local, behind: [] };
     // 高椭圆一圈可能超过十小时。按轨道周期给足返程时间，仍以空间和积分步数约束开销。
-    const patched = state.gravityModel === "patched";
+    const extended = continuous || state.gravityModel === "patched";
     const cycle = Number.isFinite(period) ? period : 36_000;
-    const horizon = orbit.periapsis < 0 ? Math.max(36_000, cycle) : cycle;
-    forward = predictTransfer(state, patched ? horizon : Math.min(36_000, horizon), limit, patched ? 4096 : 2400, vehicle);
+    let horizon = orbit.periapsis < 0 ? Math.max(36_000, cycle) : cycle;
+    if (continuous && transfer) {
+      // 近月周期仅用于选择时长。即使当前的月心根数看似束缚，也不把末点接回起点。
+      const { gap, speed } = relativeMotion(state, "moon");
+      const radius = gap + MOON.radius;
+      const axis = 1 / (2 / radius - speed * speed / MOON.mu);
+      if (radius < MOON_SOI_RADIUS && axis > 0 && axis < MOON_SOI_RADIUS) {
+        horizon = 2 * Math.PI * Math.sqrt(axis ** 3 / MOON.mu);
+      }
+    }
+    forward = predictTransfer(state, extended ? horizon : Math.min(36_000, horizon), limit,
+      extended ? 4096 : 2400, vehicle, extended);
     // 只扫过月球轨道带、整圈没有交会的太空轨道仍按瞬时根数显示，避免大气微阻力留下细缝。
     if (state.gravityModel === "patched" && forward.end === "time" && orbit.periapsis >= 100_000
       && forward.samples.at(-1)!.elapsed >= state.elapsed + period
       && forward.samples.every(s => distanceToMoonSurface(s.position, s.elapsed) > MOON_SOI_RADIUS - MOON.radius)) {
       return ellipse(state, a, e, EARTH.mu, true);
     }
-    if (e < 1e-8 || (reentry && !transfer && orbit.periapsis >= 0)) return { ...forward, behind: [] };
+    if (e < 1e-8) return { ...forward, behind: [] };
+    if ((continuous || reentry) && !transfer && orbit.periapsis >= 0) {
+      if (!continuous || !reentry || forward.end !== "earth-impact") return { ...forward, behind: [] };
+      // 近地点刚越过地表时，阻力仍会使前向预报触地。只有尚未绕满一圈才补后向弧。
+      const h = position.x * velocity.y - position.y * velocity.x;
+      let passedOpposite = false;
+      for (const p of forward.points) {
+        if ((position.x * p.y - position.y * p.x) * h < 0) passedOpposite = true;
+        else if (passedOpposite) return { ...forward, behind: [] };
+      }
+      return ellipse(state, a, e, EARTH.mu, true, forward, vehicle, forward.points.at(-1));
+    }
     if (ap > limit) {
-      const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];
-      return { ...forward, behind };
+      if (dot(position, velocity) <= 0) return { ...forward, behind: [] };
+      const behindTimes = reverseTimes(state);
+      const behind = departureArc(position, velocity, orbit, behindTimes);
+      return { ...forward, behind, behindTimes };
     }
   }
 
-  return ellipse(state, a, e, EARTH.mu, orbit.periapsis >= 0, forward);
+  return ellipse(state, a, e, EARTH.mu, orbit.periapsis >= 0, forward, vehicle);
 }
 
 // 以偏近点角参数化，开普勒方程给出物理时刻，导数给出速度。
-function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolean, forward?: Trajectory) {
+function ellipse(
+  state: Trajectory["samples"][number], a: number, e: number, mu: number, closed: boolean,
+  forward?: Trajectory, vehicle?: Airframe, impactLimit?: Vector2
+) {
   const { position, velocity } = state;
   const period = 2 * Math.PI * Math.sqrt(a ** 3 / mu);
   const h = position.x * velocity.y - position.y * velocity.x;
@@ -473,6 +511,7 @@ function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolea
   const rotate = (x: number, y: number) => ({ x: x * cos - y * sin, y: x * sin + y * cos });
   const samples: Motion[] = [state];
   const behind: Vector2[] = [];
+  const behindTimes = forward && reverseTimes(state);
   const sampleArc = (end: number, reverse: boolean) => {
     let from = start;
     const appendTo = (to: number) => {
@@ -483,6 +522,7 @@ function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolea
         const p = rotate(a * (c - e), b * s);
         if (reverse) {
           behind.push(p);
+          behindTimes?.push(state.elapsed + (angle - start - e * (s - Math.sin(start))) / n);
           continue;
         }
         const elapsed = state.elapsed + (angle - start - e * (s - Math.sin(start))) / n;
@@ -496,13 +536,38 @@ function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolea
     if ((start - Math.PI) * (end - Math.PI) < 0) appendTo(Math.PI);
     appendTo(end);
   };
-  if (!closed || forward) {
+  if (impactLimit) {
+    // 把落点方位换算成瞬时椭圆的偏近点角。只回推到上一近地点或这条射线，
+    // 半径仍取椭圆自身的值，不能把有高度的后向弧接到实际落点上。
+    const { x, y } = impactLimit;
+    const angle = Math.atan2(b * (y * cos - x * sin), a * (x * cos + y * sin + e * magnitude(impactLimit)));
+    const limit = angle < 0 ? angle + 2 * Math.PI : angle;
+    // 用离近地点的高度差占离地高度的比例限制显示弧长。高度差在近地点两侧呈二次变化，
+    // 开方后弧长随角度连续收至零，避免偏近点角从 2π 回绕到 0 时丢掉近一整圈。
+    const rise = 2 * a * e * Math.sin(start / 2) ** 2;
+    const span = 2 * Math.PI * Math.sqrt(rise / Math.max(.001, magnitude(position) - EARTH.radius));
+    const backTo = Math.max(start - span, limit < start ? limit : 0);
+    if (backTo < start) {
+      behind.push(position);
+      sampleArc(backTo, true);
+    }
+  } else if (!closed || forward) {
     let extent = closed ? Math.min(1, e / 0.12) : 1;
     if (closed) extent *= Math.min(1, (2 * Math.PI - start) / (Math.PI / 2));
     behind.push(position);
     sampleArc(start + (surface - start) * extent, true);
   }
-  if (forward) return { ...forward, behind };
+  if (forward) return { ...forward, behind, behindTimes };
+  if (!closed && vehicle && state.aerodynamics) {
+    // 主线保留上升段的瞬时远地点，从该点接含阻力的下降段，避免越过最高点才切换落点模型。
+    sampleArc(Math.PI, false);
+    const apex = samples.at(-1)!;
+    const w = state.angularVelocity ?? 0;
+    const rate = w * Math.exp(-ANGULAR_DAMPING * (apex.elapsed - state.elapsed));
+    const angle = state.angle === undefined ? undefined : state.angle + (w - rate) / ANGULAR_DAMPING;
+    const tail = predictTransfer({ ...apex, angle, angularVelocity: rate }, period, CONIC_MAX_RADIUS, 4096, vehicle);
+    return { ...trajectory(samples.concat(tail.samples.slice(1)), tail.end, tail.approach), behind };
+  }
   sampleArc(closed ? start + 2 * Math.PI : 2 * Math.PI - surface, false);
   if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period,
     gravityModel: state.gravityModel, aerodynamics: state.aerodynamics };

@@ -27,6 +27,7 @@ function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: numb
   const onPad = altitudeAtStart <= 0.001 && state.velocity.x === 0 && state.velocity.y === 0;
   const supported = () => ({
     position: state.position, velocity: state.velocity, elapsed: state.elapsed + dt,
+    gravityModel: state.gravityModel, aerodynamics: state.aerodynamics,
     angle: state.angle, angularVelocity: 0, altitude: altitudeAtStart,
     acceleration: 0, dynamicPressure: 0, prevRadialVel: 0
   });
@@ -35,7 +36,7 @@ function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: numb
 
   const thrust = state.ignited ? stage.thrust * state.throttle / state.mass : 0;
   const accelerationAt = (p: Vector2, v: Vector2, h: number, t: number, attitude: number) => {
-    const gravity = coastGravity(p, t, body);
+    const gravity = coastGravity(p, t, body, state.gravityModel);
     const drag = dragAcceleration(v, h, state.mass, stage.dragCoefficient, stage.referenceArea,
       state.aerodynamics ? attitude : undefined);
     return {
@@ -77,6 +78,7 @@ function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: numb
   return {
     position,
     velocity,
+    gravityModel: state.gravityModel, aerodynamics: state.aerodynamics,
     angularVelocity: angularVelocity + finalAcceleration.angular * dt / 2,
     angle,
     altitude,

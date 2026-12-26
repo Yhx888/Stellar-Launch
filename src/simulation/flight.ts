@@ -1,5 +1,5 @@
 import { orbitalElements, mapOrbit } from "./orbit";
-import { EARTH, moonPosition, moonVelocity } from "./physics";
+import { EARTH, moonPosition, moonVelocity, distanceToMoonSurface } from "./physics";
 import { advanceMotion } from "./dynamics";
 import { relativeMotion, traceStep } from "./world";
 import { trajectory, type Trajectory } from "./transfer";
@@ -8,6 +8,20 @@ import type { DetachedStage, FlightState, Motion, RocketConfig, Vector2 } from "
 // 月面软着陆阈值：相对月球速度低于此值视为成功着陆而非坠毁
 export const MOON_LANDING_SPEED_LIMIT = 18;
 export const SEPARATION_SECONDS = 4.5;
+
+export function landingGearTarget(state: FlightState, height = distanceToMoonSurface(state.position,state.elapsed,state.gravityModel)) {
+  return state.currentStage === 2 && (state.gear === "open" || (state.gear === undefined && height < 3200));
+}
+
+export function landingGearExtension(state: FlightState, height = distanceToMoonSurface(state.position,state.elapsed,state.gravityModel)) {
+  if (state.currentStage !== 2) return 0;
+  const smooth = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t*t*(3-2*t);
+  if (state.gear === undefined) return smooth((3200-height)/2750);
+  const end = state.gear === "open" ? 1 : 0;
+  if (state.gearStart === undefined || state.gearFrom === undefined) return end;
+  const t = smooth((state.elapsed-state.gearStart)/1.15);
+  return state.gearFrom*(1-t) + end*t;
+}
 
 export function massForStage(config: RocketConfig, stageIndex: number): number {
   return config.payloadMass + config.stages.slice(stageIndex).reduce((sum, stage) => sum + stage.wetMass, 0);
@@ -19,7 +33,7 @@ export function createInitialFlightState(config: RocketConfig, gravityModel: Fli
   const mass = massForStage(config, 0);
   return {
     gravityModel,
-    aerodynamics: gravityModel === "patched" ? "compressible" : undefined,
+    aerodynamics: gravityModel === "perturbed" ? undefined : "compressible",
     position,
     velocity,
     angle: Math.PI / 2,
@@ -86,7 +100,7 @@ function coastStage(state: FlightState, stage: DetachedStage, config: RocketConf
 
 /** 接触前后分别读数。法向向下为正，切向以当地顺时针为正。 */
 export function moonInstruments(state: Motion & { angle: number }) {
-  const m = moonPosition(state.elapsed), v = moonVelocity(state.elapsed);
+  const m = moonPosition(state.elapsed,state.gravityModel), v = moonVelocity(state.elapsed,state.gravityModel);
   const normal = Math.atan2(state.position.y - m.y, state.position.x - m.x);
   const x = Math.cos(normal), y = Math.sin(normal);
   const vx = state.velocity.x - v.x, vy = state.velocity.y - v.y;
@@ -116,7 +130,7 @@ export function stepFlight(state: FlightState, config: RocketConfig, dt: number)
   if (impact === "earth" || relativeMotion(sample, "moon").speed > MOON_LANDING_SPEED_LIMIT) {
     return { ...stopped, crashed: true };
   }
-  const velocity = moonVelocity(sample.elapsed);
+  const velocity = moonVelocity(sample.elapsed,sample.gravityModel);
   return { ...stopped, velocity, landed: true, acceleration: 0, dynamicPressure: 0,
     orbit: orbitalElements({ position: sample.position, velocity }), prevRadialVel: 0 };
 }
@@ -148,20 +162,26 @@ export function forecastFlight(
   const samples: Motion[] = [state];
   // 脱落级不再影响主箭。推力变化和残余转动对落点敏感，积分步长比绘图间隔更短。
   let current = state.detached || state.earlierStage ? { ...state, detached: undefined, earlierStage: undefined } : state;
-  const spacing = Math.min(state.aerodynamics ? .1 : .25, dt);
-  const substeps = state.aerodynamics ? Math.ceil(spacing / .025) : 1;
-  const steps = Math.max(1, Math.ceil(duration / spacing)) * substeps;
+  const continuous = state.gravityModel === "continuous";
+  const spacing = Math.min(continuous || state.aerodynamics ? .1 : .25, dt);
+  const tick = Math.min(1 / 120, dt);
+  const substeps = continuous ? Math.max(1, Math.floor(spacing / tick)) : state.aerodynamics ? Math.ceil(spacing / .025) : 1;
+  // 消去整步时长的舍入尾数，避免 4.300000000000001 秒之类的窗口追加零长线段。
+  const steps = continuous ? Math.max(1, Math.ceil(duration / tick * (1 - 2 * Number.EPSILON)))
+    : Math.max(1, Math.ceil(duration / spacing)) * substeps;
   if (steps > 10_000) return trajectory(samples, "budget");
-  const interval = duration / steps;
+  const interval = continuous ? tick : duration / steps;
   for (let i = 0; i < steps && duration > 0; i++) {
-    const next = stepFlight(current, config, interval);
+    // 只缩短末步。预估时长连续跨过绘图间隔时，不能重排此前的转向和点火步。
+    const last = i + 1 === steps;
+    const next = stepFlight(current, config, last && continuous && steps * tick > duration ? duration - i * tick : interval);
     if (next.crashed || next.landed) {
       samples.push(next);
       if (next.impact === "moon") return trajectory(samples, "moon-impact", { kind: "impact", sample: next, altitude: 0 });
       return trajectory(samples, next.impact === "earth" ? "earth-impact" : "invalid");
     }
     current = next;
-    if ((i + 1) % substeps === 0) samples.push(current);
+    if (last || (i + 1) % substeps === 0) samples.push(current);
   }
   if (duration >= horizon) return trajectory(samples, "time");
   const coast = coastOrbit({ ...current, orbit: orbitalElements(current) }, config, duration > 0);

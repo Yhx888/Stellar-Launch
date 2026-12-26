@@ -36,6 +36,54 @@ test("入口、手册、暂停由同一状态机阻断模拟和误触，返回�
   expect(game.session.sim.state.elapsed).toBe(0);
 });
 
+test("飞行途中不能误触回首页，暂停后可清空本次航程并回课堂，仍保留已解锁的轨道", () => {
+  const game = new FlightGame(config, true, "continuous");
+  const { sim } = game.session;
+  game.command("Orbit");
+  game.command("KeyM");
+  game.command("KeyX");
+  game.command("Burn");
+  game.advance(.05);
+  game.command("Home");
+  expect(game.screen).toBe("flight");
+  expect(game.mapMode && game.burnPreview).toBe(true);
+  game.command("Escape");
+  game.command("Help");
+  game.command("Escape");
+  expect(game.command("Home")).toBe("restarted");
+  expect(game.screen).toBe("title");
+  expect(game.mapMode || game.burnPreview || sim.paused || game.running).toBe(false);
+  expect(game.session.sim).toBe(sim);
+  expect(sim.state.elapsed).toBe(0);
+  expect(sim.state.currentStage).toBe(0);
+  game.command("Lessons");
+  game.command("Escape");
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  expect(game.screen).toBe("flight");
+  game.command("Escape");
+  game.command("Home");
+  expect(game.command("Orbit")).toBe("enteredOrbit");
+});
+
+test("首次解锁不需刷新，着陆后可直接重飞或回首页", () => {
+  const game = new FlightGame(config, false, "continuous");
+  game.command("EnterLaunch");
+  game.command("CloseHelp");
+  game.command("KeyA");
+  for (let i = 0; i < 3100 && game.running; i++) game.advance(.1);
+  expect(game.session.sim.state.landed).toBe(true);
+  expect(game.orbitUnlocked).toBe(true);
+  const result = game.session.sim.snapshot();
+  expect(game.command("Restart")).toBe("restarted");
+  expect(game.screen).toBe("flight");
+  expect(game.session.sim.state.elapsed).toBe(0);
+  game.session.sim.restore(result);
+  expect(game.command("Home")).toBe("restarted");
+  expect(game.screen).toBe("title");
+  expect(game.command("Orbit")).toBe("enteredOrbit");
+});
+
 test("返回轨道、地图、倍率与重发都可脱离页面执行，界面操作不污染回放", () => {
   const game = new FlightGame(config, true);
   game.session.record();

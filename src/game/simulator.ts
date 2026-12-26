@@ -2,7 +2,8 @@ import { MoonMissionAutopilot } from "./autopilot";
 import { FIXED_DT, FixedStepClock } from "./clock";
 import { controlResponse, createControlState } from "./controls";
 import { cloneFlight, MissionController } from "./mission";
-import { createInitialFlightState, massForStage, predictFlightPath, refreshForces, separateStage, stepFlight } from "../simulation/flight";
+import { createInitialFlightState, landingGearExtension, landingGearTarget, massForStage,
+  predictFlightPath, refreshForces, separateStage, stepFlight } from "../simulation/flight";
 import { circularOrbitSpeed, orbitalElements } from "../simulation/orbit";
 import { EARTH } from "../simulation/physics";
 import type { ControlInput, FlightPhase, FlightState, RocketConfig, Vector2 } from "../simulation/types";
@@ -21,7 +22,10 @@ export class FixedStepSimulator {
   private previousPhase: FlightPhase = "READY";
   private prevAutopilot = false;
 
-  constructor(readonly config: RocketConfig, private readonly gravityModel: FlightState["gravityModel"] = "perturbed") {
+  constructor(
+    readonly config: RocketConfig, private readonly gravityModel: FlightState["gravityModel"] = "perturbed",
+    private readonly unversionedReplay = false
+  ) {
     const positive = (n: number) => Number.isFinite(n) && n > 0;
     if (!positive(config.payloadMass) || config.stages.length !== 3 || config.stages.some(stage =>
       !positive(stage.wetMass) || !positive(stage.thrust) || !positive(stage.referenceArea)
@@ -29,8 +33,8 @@ export class FixedStepSimulator {
       throw new Error("三级火箭配置无效");
     }
     this.state = createInitialFlightState(config, gravityModel);
-    this.mission = new MissionController(this.state);
-    this.moonAutopilot = new MoonMissionAutopilot(config);
+    this.mission = new MissionController(this.state, unversionedReplay);
+    this.moonAutopilot = new MoonMissionAutopilot(config, unversionedReplay);
   }
 
   snapshot() {
@@ -62,11 +66,32 @@ export class FixedStepSimulator {
   }
 
   get effectiveTimeScale(): number {
-    return this.mission.freeFlight ? this.timeScale : ACTIVE_FLIGHT_RATE;
+    if (this.mission.freeFlight) return this.timeScale;
+    // 历史记录在发射段固定按三倍时间累计，不能改变它们的步数。
+    return this.state.gravityModel === "continuous" && !this.controls.autopilot ? 1 : ACTIVE_FLIGHT_RATE;
   }
 
   ignite(): void {
     this.state = refreshForces({ ...this.state, ignited: true, throttle: 1 }, this.config);
+  }
+
+  takeControl(): void {
+    this.timeScale = 1;
+    if (this.controls.autopilot) this.setControls({ ...this.controls, autopilot: false });
+  }
+
+  toggleGear(): void {
+    const { state } = this;
+    if (state.currentStage !== 2 || state.landed || this.paused) return;
+    this.state = { ...state, gear: landingGearTarget(state) ? "closed" : "open",
+      gearStart: state.elapsed, gearFrom: landingGearExtension(state) };
+  }
+
+  toggleEngine(): void {
+    if (this.state.currentStage !== 2 || this.state.landed || this.paused) return;
+    if (!this.state.ignited || this.state.throttle === 0) return this.ignite();
+    this.state = refreshForces({ ...this.state, ignited: false, throttle: 0 },this.config);
+    this.mission.onEngineCutoff(this.state);
   }
 
   activateStage(): void {
@@ -130,13 +155,15 @@ export class FixedStepSimulator {
     if (hitEarth && this.state.aerodynamics && !this.mission.freeFlight && this.state.currentStage > 0 && !this.state.ignited) {
       // 低空误分级后，检查点可能只够滑行几帧。自动恢复要留两秒给玩家点火，主动按 R 仍可回分离点。
       let coast = this.state;
-      for (let i = 0; i < 2 * ACTIVE_FLIGHT_RATE / FIXED_DT; i++) {
+      for (let i = 0; i < 2 * this.effectiveTimeScale / FIXED_DT; i++) {
         coast = stepFlight(coast, this.config, FIXED_DT);
         if (coast.crashed) return this.restart();
       }
     }
-    this.controls = { ...createControlState(), autopilot: this.controls.autopilot };
-    this.previousPhase = this.mission.phase;
+    if (!this.unversionedReplay) {
+      this.controls = { ...createControlState(), autopilot: this.controls.autopilot };
+      this.previousPhase = this.mission.phase;
+    }
     this.timeScale = 1;
     this.clock.pending = 0;
     if (!this.state.aerodynamics) this.moonAutopilot.sync(this.state);
@@ -157,12 +184,17 @@ export class FixedStepSimulator {
       return coast;
     });
     if (!this.prevAutopilot) this.controls = { ...this.controls, autopilot: false };
+    // 玩家把油门收到底后交还下降控制，按关机接管，首次制动也能依需要的推力重新点火。
+    if (this.prevAutopilot && this.state.gravityModel === "continuous" && this.moonAutopilot.phase === "DESCENT"
+      && this.state.ignited && this.state.throttle === 0) {
+      this.state = { ...this.state, ignited: false };
+    }
   }
 
   setControls(next: ControlInput): void {
     const enabling = !this.controls.autopilot && next.autopilot;
     // 在同一帧内先接管再按 T 时，后一个指令应从 1× 开始计算。
-    if (this.controls.autopilot && !next.autopilot) {
+    if (!this.unversionedReplay && this.controls.autopilot && !next.autopilot) {
       this.prevAutopilot = false;
       this.timeScale = 1;
     }
@@ -205,7 +237,10 @@ export class FixedStepSimulator {
         this.activateStage();
         this.activateStage();
       } else if (plan.ignite && !this.state.ignited) {
-        this.ignite();
+        // 近月交还驾驶时，制动只需小油门，沿用发射满推力会先冲高再失速。
+        if (this.state.gravityModel === "continuous" && plan.phase === "DESCENT") {
+          this.state = { ...this.state, ignited:true, throttle:plan.throttle };
+        } else this.ignite();
       }
       if (this.mission.freeFlight) this.timeScale = plan.timeScale;
     }

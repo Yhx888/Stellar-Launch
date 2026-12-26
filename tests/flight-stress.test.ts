@@ -13,7 +13,7 @@ function generator(seed: number) {
   };
 }
 
-test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低空、近圆、临界逃逸与地月转移的端点和时间顺序", { timeout: 30_000 }, gravityModel => {
+test.each(["patched", "perturbed", "continuous"] as const)("%s 固定种子检查两千组低空、近圆、临界逃逸与地月转移的端点和时间顺序", { timeout: 30_000 }, gravityModel => {
   const random = generator(230511);
   const counts = new Map<string, number>();
   let checked = 0;
@@ -23,7 +23,7 @@ test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低�
     const angle = random() * 2 * Math.PI;
     const position = { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
     const elapsed = random() * 25_000;
-    if (distanceToMoonSurface(position, elapsed) <= 0) continue;
+    if (distanceToMoonSurface(position, elapsed, gravityModel) <= 0) continue;
     const v = Math.sqrt(EARTH.mu / radius);
     const mode = i % 5;
     const speed = mode === 0 ? v * (1 + (random() - 0.5) * 1e-8)
@@ -33,7 +33,7 @@ test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低�
     const orbit = orbitalElements({ position, velocity });
     const before = performance.now();
     const stage = i % config.stages.length;
-    const vehicle = gravityModel === "patched" ? { stage: config.stages[stage]!, mass: massForStage(config, stage) } : undefined;
+    const vehicle = gravityModel !== "perturbed" ? { stage: config.stages[stage]!, mass: massForStage(config, stage) } : undefined;
     const path = mapOrbit({ position, velocity, orbit, elapsed, gravityModel }, vehicle);
     durations.push(performance.now() - before);
     const last = path.samples.at(-1)!;
@@ -45,14 +45,14 @@ test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低�
     for (const s of path.samples) {
       const p = s.position;
       if (!(s.gravityModel === gravityModel && s.elapsed > prev && Number.isFinite(p.x + p.y + s.velocity.x + s.velocity.y) &&
-          Math.hypot(p.x, p.y) >= EARTH.radius - 0.01 && distanceToMoonSurface(p, s.elapsed) >= -0.01)) {
+          Math.hypot(p.x, p.y) >= EARTH.radius - 0.01 && distanceToMoonSurface(p, s.elapsed, gravityModel) >= -0.01)) {
         throw new Error(tag + " 时间倒退、数值发散或飞入天体 " + JSON.stringify(s));
       }
       prev = s.elapsed;
       checked++;
     }
     if (path.end === "earth-impact") expect(Math.hypot(last.position.x, last.position.y), tag).toBeCloseTo(EARTH.radius, 2);
-    if (path.end === "moon-impact") expect(distanceToMoonSurface(last.position, last.elapsed), tag).toBeCloseTo(0, 2);
+    if (path.end === "moon-impact") expect(distanceToMoonSurface(last.position, last.elapsed, gravityModel), tag).toBeCloseTo(0, 2);
     if (path.end === "closed") expect(last.position, tag).toEqual(position);
     if (path.end === "range") expect(Math.hypot(last.position.x, last.position.y), tag).toBeCloseTo(3 * MOON.orbitRadius, 2);
   }
@@ -62,9 +62,10 @@ test.each(["patched", "perturbed"] as const)("%s 固定种子检查两千组低�
   expect(counts.size).toBeGreaterThanOrEqual(5);
 });
 
-test.each(["patched", "perturbed"] as const)("%s 一千组随机操作在可变帧率和恢复后仍可逐段复现", { timeout: 30_000 }, gravityModel => {
+test.each(["patched", "perturbed", "continuous"] as const)("%s 一千组随机操作在可变帧率和恢复后仍可逐段复现", { timeout: 30_000 }, gravityModel => {
   const random = generator(3112);
   const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyA", "KeyR", "KeyT", "Escape"];
+  if (gravityModel === "continuous") keys.push("KeyG","KeyX");
   for (let i = 0; i < 1000; i++) {
     const session = new FlightSession(new FixedStepSimulator(config, gravityModel));
     session.input(i % 2 ? "Space" : "Orbit");

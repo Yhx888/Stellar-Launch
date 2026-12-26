@@ -7,6 +7,7 @@ import { MANUAL_THROTTLE_RATE, MANUAL_TORQUE } from "./controls";
 export interface FlightCue {
   pitch: number;
   targetPitch?: number;
+  tolerance?: number;
   turn?: "ArrowLeft" | "ArrowRight";
   power?: "ArrowUp" | "ArrowDown";
   stage?: boolean;
@@ -17,7 +18,7 @@ const degrees = 180 / Math.PI;
 
 /** 当地顺时针切线为 0°，沿径向向上为 90°。 */
 export function localPitch(state: FlightState, lunar: boolean): number {
-  const moon = lunar ? moonPosition(state.elapsed) : undefined;
+  const moon = lunar ? moonPosition(state.elapsed, state.gravityModel) : undefined;
   const horizontal = Math.atan2(state.position.y - (moon?.y ?? 0), state.position.x - (moon?.x ?? 0)) - Math.PI / 2;
   return shortestAngleDifference(horizontal, state.angle) * degrees;
 }
@@ -50,10 +51,10 @@ export function ascentCue(state: FlightState, pitch: number): FlightCue {
     const correction = Math.atan2(-1.3 * radial, Math.max(550, deficit)) * degrees;
     targetPitch = Math.max(-25, Math.min(25, correction));
   }
-  // 角速度按指数衰减，松键仍有余转。另预留一秒仿真时间，3× 时约有 1/3 秒松键。
+  // 角速度按指数衰减，松键仍有余转。把一秒的最大转角留给驾驶员反应。
   const settled = pitch / degrees + state.angularVelocity / ANGULAR_DAMPING;
   const error = shortestAngleDifference(settled, targetPitch / degrees);
   const margin = MANUAL_TORQUE / ANGULAR_DAMPING;
   const turn = Math.abs(error) < margin ? undefined : error > 0 ? "ArrowLeft" : "ArrowRight";
-  return { pitch, coast, targetPitch, turn };
+  return { pitch, coast, targetPitch, turn, tolerance: margin * degrees };
 }

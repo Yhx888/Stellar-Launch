@@ -46,12 +46,13 @@ function bodyReading(state: FlightState, body: Body): BodyReading {
 export function mapReadings(state: FlightState, primary?: Trajectory, frameFollow?: number): MapReadings {
   const start = primary?.samples[0];
   const path = primary && !state.landed && !state.crashed && start?.elapsed === state.elapsed
+    && (start.gravityModel ?? "perturbed") === (state.gravityModel ?? "perturbed")
     && start.position.x === state.position.x && start.position.y === state.position.y
     && start.velocity.x === state.velocity.x && start.velocity.y === state.velocity.y
     && primary.end !== "invalid" && primary.end !== "inactive" ? primary : undefined;
   const follow = path ? frameFollow ?? trajectoryFollow(state, path) : Number(primaryBody(state) === "moon");
   // 在起点对主线变换求导。随月比例处于过渡区时，也只扣除对应比例的月心公转速度。
-  const v = moonVelocity(state.elapsed);
+  const v = moonVelocity(state.elapsed, state.gravityModel);
   const x = state.velocity.x - follow * v.x, y = state.velocity.y - follow * v.y;
   const magnitude = Math.hypot(x, y);
   const speed = magnitude < 1e-8 ? 0 : magnitude;
@@ -62,7 +63,7 @@ export function mapReadings(state: FlightState, primary?: Trajectory, frameFollo
   const end = path?.samples.at(-1);
   if (!path || !end || !(end.elapsed > state.elapsed)) return reading;
 
-  const { point } = trajectoryReference(state.elapsed, follow);
+  const { point } = trajectoryReference(state.elapsed, follow, state.gravityModel);
   function event(kind: MapEvent["kind"], sample: Motion, title: string): MapEvent | undefined {
     const seconds = sample.elapsed - state.elapsed;
     if (!(seconds > 0) || !Number.isFinite(seconds)) return;

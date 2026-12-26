@@ -9,6 +9,7 @@ import { formatAltitude, formatSpeed } from "./format";
 interface Instruction {
   title: string;
   detail: string;
+  cutoff?: boolean;
 }
 export type FlightGuidance = Instruction & FlightCue;
 
@@ -28,7 +29,8 @@ export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
 }
 
 export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean,
-  missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd, mapMode = false): FlightGuidance {
+  missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd, mapMode = false,
+  transfer?: { ready: boolean; deltaV: number }): FlightGuidance {
   const { gap, speed, radial } = relativeMotion(state, "moon");
   const lunar = gap < MOON_SOI_RADIUS - MOON.radius;
   const pitch = localPitch(state, lunar);
@@ -51,13 +53,28 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     }
     if (!autopilot) return { pitch, title: "月面进近", detail: telemetry + "按 A 自动降落，或逆向制动至 18 m/s 以内。" };
     const cruise = missionPhase === "CRUISE";
+    if (!cruise && gap > 400_000 && state.gravityModel === "continuous") {
+      return { pitch, title:"自动驾驶 · 月球进近", detail:telemetry + "沿弧线接近月面，调整横向速度。" };
+    }
     return { pitch, title: autopilotPhaseTitle(cruise ? "CRUISE" : "DESCENT"),
-      detail: telemetry + (cruise ? "滑行接近月面，准备制动。" : "正在减速，准备软着陆。") };
+      detail: telemetry + (cruise ? "滑行接近月面，准备制动。" : "控制下降与横移，准备软着陆。") };
+  }
+  const powered = state.ignited && state.throttle > 0;
+  const manualTransfer = !autopilot && phase === "FREE_FLIGHT" && state.gravityModel === "continuous" && state.currentStage === 2;
+  if (manualTransfer && transfer?.ready && end !== "moon-impact" && (powered || end !== "earth-impact")) {
+    // 偏心轨道的速度方向与当地水平有夹角，按径向和顺行切向分量给出俯仰目标。
+    const { position: p, velocity: v } = state;
+    const targetPitch = Math.atan2(p.x*v.x + p.y*v.y, p.y*v.x - p.x*v.y) * 180 / Math.PI;
+    if (!powered) return { pitch, targetPitch, title: "奔月窗口已开启",
+      detail: "对准顺行目标角后按 X 点火，或按 A 自动奔月。" };
+    // 主线是此刻关机后的弹道。点火尚未完成时，它可能仍然落回地球。
+    const hint = end === "earth-impact" ? "现在关机会返地。" : "出现触月预报后按 X 关机。";
+    return { pitch, targetPitch, title: "奔月加速",
+      detail: `保持顺行，还需约 ${Math.round(transfer.deltaV)} m/s。\n${hint}` };
   }
   if (!autopilot && end === "earth-impact" && phase === "FREE_FLIGHT") {
     return { pitch, title: "返回地球", detail: "继续滑行将落回地表。按 T 调整倍率，按 R 返回轨道检查点。" };
   }
-  const powered = state.ignited && state.throttle > 0;
   if (!autopilot && !Number.isFinite(state.orbit.apoapsis)) {
     const brake = state.ignited ? "↑" : "Space";
     return { pitch, title: "地心逃逸轨迹", power: powered ? "ArrowDown" : undefined,
@@ -75,6 +92,9 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
     if (state.currentStage === 0) return { pitch, title: "自动驾驶 · 发射升空", detail: "升至 35 km 自动分离一级。按方向键随时接管。" };
     if (state.currentStage === 1) return { pitch, title: "自动驾驶 · 重力转弯", detail: "升至 105 km 自动分离二级，随后点燃三级。" };
   }
+  if (autopilot && missionPhase === "CRUISE" && powered) {
+    return { pitch, title: "自动驾驶 · 奔月收油", detail: "正在收回剩余推力，油门归零后加速巡航。" };
+  }
   if (autopilot && missionPhase === "WAIT" && waitSeconds !== undefined && Number.isFinite(waitSeconds)) {
     return { pitch, title: AUTOPILOT_PHASE_GUIDANCE.WAIT.title, detail: `约 ${Math.ceil(waitSeconds)} 秒后开始对准。${switchView}。` };
   }
@@ -84,6 +104,7 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
   }
   if (phase === "FREE_FLIGHT" || phase === "ORBIT" || state.orbit.stable) {
     if (end === "moon-impact") {
+      if (manualTransfer && powered) return { pitch, cutoff: true, title: "进入奔月弹道", detail: "按 X 关机，再核对预计触月位置。" };
       return powered ? { pitch, power: "ArrowDown", title: "进入奔月弹道", detail: "按住 ↓ 收油，再核对预计触月位置。" }
         : { pitch, title: "飞向月球", detail: `${switchView}。按 A 辅助减速着陆。` };
     }
@@ -113,7 +134,8 @@ function ascentInstruction(state: FlightState, phase: FlightPhase, cue: FlightCu
   if (cue.stage && state.currentStage === 0) {
     return {
       title: "执行一级分离",
-      detail: "按 Space 抛弃一级，再按一次 Space 点燃二级。"
+      detail: cue.coast ? "按 Space 分离一级，先滑行，等点火提示。"
+        : "按 Space 分离一级。等「点火」亮起，再按一次启动二级。"
     };
   }
   if (cue.stage) {

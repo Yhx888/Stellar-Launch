@@ -34,6 +34,11 @@ export class FrameLoop {
     else this.handle = this.scheduler.requestAnimationFrame(this.frame);
   }
 
+  // 暂停菜单可能在下一次绘制前已经关闭。保留待绘帧，只清除进入菜单前的时间基准。
+  resetTime(): void {
+    this.previous = undefined;
+  }
+
   suspend(reason: StopReason, active: boolean): void {
     if (this.disposed || active === this.reasons.has(reason)) return;
     if (active) {
