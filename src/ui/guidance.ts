@@ -1,25 +1,26 @@
 import type { FlightPhase, FlightState } from "../simulation/types";
-import type { MoonMissionPhase } from "../game/autopilot";
+import { autopilotThrottle, LOW_ORBIT_LIMIT, type MoonMissionPhase } from "../game/autopilot";
+import { ascentCue, localPitch, type FlightCue } from "../game/flightCoach";
 import { MOON, MOON_SOI_RADIUS } from "../simulation/physics";
 import { relativeMotion } from "../simulation/world";
 import type { PathEnd } from "../simulation/transfer";
 import { formatAltitude, formatSpeed } from "./format";
 
-export interface FlightGuidance {
+interface Instruction {
   title: string;
   detail: string;
 }
+export type FlightGuidance = Instruction & FlightCue;
 
-// 自动驾驶地月全程各相位的阶段指引：相位名与 MoonMissionAutopilot 保持一致
-const AUTOPILOT_PHASE_GUIDANCE: Record<MoonMissionPhase, FlightGuidance> = {
+const AUTOPILOT_PHASE_GUIDANCE: Record<MoonMissionPhase, Instruction> = {
   ASCENT: { title: "自动驾驶 · 轨道注入", detail: "正在转向顺行方向，将近地点抬升到 100 km 以上。" },
   SHUTDOWN: { title: "自动驾驶 · 发动机关机", detail: "稳定入轨完成，正在收回油门准备奔月。" },
-  WAIT: { title: "自动驾驶 · 等待奔月窗口", detail: "高倍率滑行等待霍曼转移相位窗口。" },
+  WAIT: { title: "自动驾驶 · 等待奔月窗口", detail: "沿轨道滑行，等待合适的奔月时机。" },
   ALIGN: { title: "自动驾驶 · 对准奔月窗口", detail: "保持顺行姿态精确对准，即将执行奔月点火。" },
   TLI: { title: "自动驾驶 · 奔月点火", detail: "沿飞行方向加速，把远地点抬到月球轨道附近。" },
   CRUISE: { title: "自动驾驶 · 地月转移巡航", detail: "滑行飞向月球引力范围，时间倍率自动管理。" },
-  DESCENT: { title: "自动驾驶 · 动力下降", detail: "自动刹车收敛下降速度，准备月面软着陆。" },
-  LANDED: { title: "月面着陆成功", detail: "任务完成；按 R 返回检查点或重新发射。" }
+  DESCENT: { title: "自动驾驶 · 动力下降", detail: "正在减速，准备月面软着陆。" },
+  LANDED: { title: "月面着陆成功", detail: "按 R 返回轨道，或按 Esc 重新发射。" }
 };
 
 export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
@@ -28,90 +29,118 @@ export function autopilotPhaseTitle(missionPhase: MoonMissionPhase): string {
 
 export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot: boolean,
   missionPhase?: MoonMissionPhase, waitSeconds?: number, end?: PathEnd, mapMode = false): FlightGuidance {
+  const { gap, speed, radial } = relativeMotion(state, "moon");
+  const lunar = gap < MOON_SOI_RADIUS - MOON.radius;
+  const pitch = localPitch(state, lunar);
   if (state.landed) {
     return {
-      title: "月面着陆完成",
-      detail: "相对月面速度 0 m/s。按 R 返回轨道，或按 Esc 重新发射。"
+      pitch,
+      title: state.contact ? `接地速度 ${Math.hypot(state.contact.descent, state.contact.drift).toFixed(2)} m/s` : "已关闭发动机",
+      detail: "当前相对月面 0 m/s。\n按 R 返回轨道，或按 Esc 重新发射。"
     };
   }
   const switchView = mapMode ? "按 M 返回火箭视角" : "按 M 查看全局航线";
-  const { gap, speed, radial } = relativeMotion(state, "moon");
-  if (gap < MOON_SOI_RADIUS - MOON.radius) {
+  if (lunar) {
     const telemetry = `距月面 ${formatAltitude(gap)} · 相对速度 ${formatSpeed(speed)}。\n`;
     if (!autopilot && end === "lunar-closed") {
-      return { title: "环绕月球", detail: telemetry + `${switchView}，按 A 自动降落。` };
+      return { pitch, title: "环绕月球", detail: telemetry + `${switchView}，按 A 自动降落。` };
     }
     if (!autopilot && radial > 0 && end !== "moon-impact") {
-      return { title: "正在离月", detail: telemetry + (end === "earth-impact"
+      return { pitch, title: "正在离月", detail: telemetry + (end === "earth-impact"
         ? "继续滑行将落回地表，按 R 恢复检查点。" : `${switchView}，按 R 恢复检查点。`) };
     }
-    return {
-      title: autopilot ? AUTOPILOT_PHASE_GUIDANCE[missionPhase === "CRUISE" ? "CRUISE" : "DESCENT"].title : "月面进近",
-      detail: telemetry + (autopilot ? "自动调节推力，减速至软着陆。" : "按 A 自动降落，或逆向制动至 18 m/s 以内。")
-    };
+    if (!autopilot) return { pitch, title: "月面进近", detail: telemetry + "按 A 自动降落，或逆向制动至 18 m/s 以内。" };
+    const cruise = missionPhase === "CRUISE";
+    return { pitch, title: autopilotPhaseTitle(cruise ? "CRUISE" : "DESCENT"),
+      detail: telemetry + (cruise ? "滑行接近月面，准备制动。" : "正在减速，准备软着陆。") };
   }
   if (!autopilot && end === "earth-impact" && phase === "FREE_FLIGHT") {
-    return { title: "返回地球", detail: "继续滑行将落回地表。按 T 调整倍率，按 R 返回轨道检查点。" };
+    return { pitch, title: "返回地球", detail: "继续滑行将落回地表。按 T 调整倍率，按 R 返回轨道检查点。" };
   }
+  const powered = state.ignited && state.throttle > 0;
   if (!autopilot && !Number.isFinite(state.orbit.apoapsis)) {
-    return {
-      title: "地心逃逸轨迹",
-      detail: state.ignited && state.throttle > 0
-        ? "按住 ↓ 收油。要返回地球轨道，可逆向制动或按 R 恢复检查点。"
-        : "沿速度反方向点火减速，或按 R 恢复检查点。"
-    };
+    const brake = state.ignited ? "↑" : "Space";
+    return { pitch, title: "地心逃逸轨迹", power: powered ? "ArrowDown" : undefined,
+      detail: powered ? "按住 ↓ 收油。可逆向制动，或按 R 恢复检查点。"
+        : `转向速度反方向，按 ${brake} 制动，或按 R 恢复检查点。` };
   }
   if (autopilot && missionPhase === "ASCENT") {
-    if (state.currentStage === 0) return { title: "自动驾驶 · 发射升空", detail: "升至 35 km 自动分离一级。按方向键随时接管。" };
-    if (state.currentStage === 1) return { title: "自动驾驶 · 重力转弯", detail: "升至 105 km 自动分离二级，随后点燃三级。" };
+    if (state.altitude > 120_000 && !state.orbit.stable
+        && (phase === "FREE_FLIGHT" || state.orbit.periapsis >= 100_000 || !Number.isFinite(state.orbit.apoapsis))) {
+      return { pitch, title: "自动驾驶 · 修正轨道", detail: "正在调整速度，恢复稳定轨道。按方向键可接管。" };
+    }
+    if (state.currentStage === 2 && state.altitude <= 120_000 && autopilotThrottle(state) === 0 && !state.orbit.stable) {
+      return { pitch, title: "自动驾驶 · 滑行", detail: "等高度与远地点相差不超过 70 km，再恢复推力。" };
+    }
+    if (state.currentStage === 0) return { pitch, title: "自动驾驶 · 发射升空", detail: "升至 35 km 自动分离一级。按方向键随时接管。" };
+    if (state.currentStage === 1) return { pitch, title: "自动驾驶 · 重力转弯", detail: "升至 105 km 自动分离二级，随后点燃三级。" };
   }
   if (autopilot && missionPhase === "WAIT" && waitSeconds !== undefined && Number.isFinite(waitSeconds)) {
-    return { title: AUTOPILOT_PHASE_GUIDANCE.WAIT.title, detail: `约 ${Math.ceil(waitSeconds)} 秒后开始对准。${switchView}。` };
+    return { pitch, title: AUTOPILOT_PHASE_GUIDANCE.WAIT.title, detail: `约 ${Math.ceil(waitSeconds)} 秒后开始对准。${switchView}。` };
   }
-  if (autopilot && missionPhase) {
-    return AUTOPILOT_PHASE_GUIDANCE[missionPhase];
+  if (autopilot) {
+    return missionPhase ? { pitch, ...AUTOPILOT_PHASE_GUIDANCE[missionPhase] }
+      : { pitch, title: "自动驾驶运行中", detail: "按任意方向键可立即接管。" };
   }
-  if (phase === "FREE_FLIGHT") {
-    return {
-      title: "自由飞行",
-      detail: "按 A 自动奔月，按 T 切换时间倍率，按 R 返回轨道检查点。"
-    };
+  if (phase === "FREE_FLIGHT" || phase === "ORBIT" || state.orbit.stable) {
+    if (end === "moon-impact") {
+      return powered ? { pitch, power: "ArrowDown", title: "进入奔月弹道", detail: "按住 ↓ 收油，再核对预计触月位置。" }
+        : { pitch, title: "飞向月球", detail: `${switchView}。按 A 辅助减速着陆。` };
+    }
+    if (powered) {
+      return state.orbit.stable
+        ? { pitch, power: "ArrowDown", title: "稳定入轨", detail: "按住 ↓ 收至零油门，保存关机检查点。" }
+        : { pitch, power: "ArrowDown", title: "正在变轨", detail: "按住 ↓ 收油，或按 R 返回轨道检查点。" };
+    }
+    const action = state.orbit.stable && state.altitude <= LOW_ORBIT_LIMIT ? "自动奔月" : "尝试接管";
+    return { pitch, title: phase === "ORBIT" ? "轨道已稳定" : "自由飞行",
+      detail: `按 A ${action}，按 T 切换时间倍率，按 R 返回轨道检查点。` };
   }
-  if (!state.ignited && state.altitude < 10) {
-    return {
-      title: "点火升空",
-      detail: "按 Space 以满推力点火；↑↓ 调整油门，←→ 控制姿态。"
-    };
+  if (state.orbit.periapsis >= 100_000) {
+    return powered
+      ? { pitch, power: "ArrowDown", title: "近地点达标", detail: "按住 ↓ 收至零油门，避免继续拉长轨道。" }
+      : { pitch, title: "轨道偏长", detail: "需要降低偏心率。按 A 尝试接管，或按 R 恢复。" };
   }
-  if (!state.ignited && state.currentStage > 0) {
-    return { title: state.currentStage === 1 ? "点燃二级" : "点燃三级", detail: "分离完成。再按一次 Space 点火，继续加速。" };
+  const cue = ascentCue(state, pitch);
+  return { ...cue, ...ascentInstruction(state, phase, cue) };
+}
+
+function ascentInstruction(state: FlightState, phase: FlightPhase, cue: FlightCue): Instruction {
+  if (cue.stage && !state.ignited) {
+    if (state.currentStage === 0) return { title: "点火升空", detail: "按 Space 以满推力点火，升至 2 km 再转向。" };
+    return { title: state.currentStage === 1 ? "点燃二级" : "点燃三级", detail: "再按一次 Space 点火，继续加速。" };
   }
-  if (state.currentStage === 0 && state.altitude >= 35_000) {
+  if (cue.stage && state.currentStage === 0) {
     return {
       title: "执行一级分离",
       detail: "按 Space 抛弃一级，再按一次 Space 点燃二级。"
     };
   }
-  if (state.currentStage === 1 && state.altitude >= 105_000) {
+  if (cue.stage) {
     return {
       title: "执行二级分离",
-      detail: "按 Space 抛弃二级，再按一次 Space 点燃三级。"
+      detail: cue.coast ? "按 Space 分离二级，先滑行，等提示再点燃三级。" : "按 Space 分离二级，再按一次点燃三级。"
     };
   }
-  if (phase === "INSERTION" || phase === "ORBIT") {
-    return {
-      title: phase === "ORBIT" ? "轨道已稳定" : "抬升近地点",
-      detail: phase === "ORBIT" ? "自由飞行已解锁，T 可切换时间倍率。" : "保持顺行姿态，使近地点升至 100 km 以上。"
-    };
+  if (cue.power === "ArrowUp") return { title: "恢复推力", detail: "按住 ↑ 提高油门，提示消失就松开。" };
+  if (cue.power === "ArrowDown") {
+    return cue.coast ? { title: "转入滑行", detail: "按住 ↓ 收至零油门，靠惯性继续上升。" }
+      : { title: "提前收油", detail: "按住 ↓ 收至零油门。减推期间仍会加速。" };
   }
-  if (autopilot) {
-    return {
-      title: "自动驾驶运行中",
-      detail: "系统正在调整姿态和油门；按任意方向键可立即接管。"
-    };
+  if (cue.turn) {
+    const direction = cue.turn === "ArrowRight" ? "→ 右转" : "← 左转";
+    return { title: cue.coast || phase === "INSERTION" ? "调整注入姿态" : "重力转弯",
+      detail: cue.coast ? `滑行时按住 ${direction}，提示消失就松开。` : `按住 ${direction}，提示消失就松开。松键后仍会转动。` };
   }
-  return {
-    title: phase === "MAX_Q" ? "穿越最大动压" : "保持上升",
-    detail: state.currentStage === 0 ? "按 → 逐渐向右倾斜。到 35 km 时按 Space 分离一级。" : "继续向右转向地平线。到 105 km 时按 Space 分离二级。"
-  };
+  if (cue.coast) {
+    if (state.currentStage === 1 && state.ignited) return { title: "无动力滑行", detail: "松开方向键。滑行至 105 km 后分离二级。" };
+    const next = state.ignited ? "提高油门" : "点火";
+    return { title: "无动力滑行", detail: `滑行至与远地点高度相差 70 km，等提示再${next}。` };
+  }
+  if (state.altitude < 2_000) return { title: "垂直爬升", detail: "保持满推力，升至 2 km 开始转向。" };
+  if (state.altitude < 18_000 || state.currentStage === 0) return { title: phase === "MAX_Q" ? "穿越最大动压" : "保持上升",
+    detail: state.altitude < 18_000 ? "松开方向键，升至 18 km 再转向。" : "松开方向键，升至 35 km 分离一级。" };
+  if (state.currentStage === 1 || state.altitude < 100_000) return { title: "抬升远地点", detail: "松开方向键，远地点超过 180 km 后收油。" };
+  if (state.throttle === 0) return { title: "等待推进", detail: "保持零油门，等待修正提示。" };
+  return { title: "抬升近地点", detail: "松开方向键，等待收油提示。近地点目标为 100 km。" };
 }

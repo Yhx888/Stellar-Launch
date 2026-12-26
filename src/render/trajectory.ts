@@ -8,8 +8,8 @@ function smooth(t: number): number {
 }
 
 /** 只对全程留在近月区的预报随月显示，否则平移会把返地落点也带走。 */
-export function trajectoryFrame(state: Motion, path: Trajectory, maxFollow = 1) {
-  const start = moonPosition(state.elapsed);
+export function trajectoryFollow(state: Motion, path: Trajectory, maxFollow = 1) {
+  if (path.end === "lunar-closed") return 1;
   const speed = moonVelocity(state.elapsed);
   const v = Math.hypot(state.velocity.x - speed.x, state.velocity.y - speed.y);
   let extent = 0;
@@ -17,15 +17,26 @@ export function trajectoryFrame(state: Motion, path: Trajectory, maxFollow = 1) 
     extent = Math.max(extent, distanceToMoonSurface(sample.position, sample.elapsed) + MOON.radius);
     if (extent >= MOON_SOI_RADIUS) break;
   }
-  const follow = path.end === "lunar-closed" ? 1 :
-    Math.min(maxFollow, smooth((MOON_SOI_RADIUS - extent) / 3_000_000) * smooth((8_000 - v) / 3_000));
-  const epoch = (t: number) => state.elapsed + (t - state.elapsed) * (1 - follow);
-  // 投影只生成显示坐标，保留原始时间、速度和惯性系位置用于事件判定与回放。
-  const forward = !follow ? path.points : path.samples.map(({ position, elapsed }) => {
+  return Math.min(maxFollow, smooth((MOON_SOI_RADIUS - extent) / 3_000_000) * smooth((8_000 - v) / 3_000));
+}
+
+/** 事件标注和整条航线共用同一变换。显示时刻仅用于移动月心，不参与倒计时。 */
+export function trajectoryReference(now: number, follow: number) {
+  const start = follow === 1 ? moonPosition(now) : undefined;
+  const epoch = (t: number) => now + (t - now) * (1 - follow);
+  const point = ({ position, elapsed }: Motion) => {
+    if (!follow) return position;
     const moon = moonPosition(elapsed);
-    const center = follow === 1 ? start : moonPosition(epoch(elapsed));
+    const center = start ?? moonPosition(epoch(elapsed));
     return { x: position.x + (center.x - moon.x), y: position.y + (center.y - moon.y) };
-  });
+  };
+  return { epoch, point };
+}
+
+export function trajectoryFrame(state: Motion, path: Trajectory, maxFollow = 1) {
+  const follow = trajectoryFollow(state, path, maxFollow);
+  const { epoch, point } = trajectoryReference(state.elapsed, follow);
+  const forward = !follow ? path.points : path.samples.map(point);
   const backward = (points: Vector2[]) => {
     if (!follow || !points.length) return points;
     if (follow === 1) return [];

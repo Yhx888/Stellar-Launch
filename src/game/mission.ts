@@ -6,6 +6,13 @@ export function cloneFlight(state: FlightState): FlightState {
     ...state,
     position: { ...state.position },
     velocity: { ...state.velocity },
+    ...(state.detached && { detached: {
+      ...state.detached, position: { ...state.detached.position }, velocity: { ...state.detached.velocity }
+    } }),
+    ...(state.earlierStage && { earlierStage: {
+      ...state.earlierStage, position: { ...state.earlierStage.position }, velocity: { ...state.earlierStage.velocity }
+    } }),
+    ...(state.contact && { contact: { ...state.contact } }),
     orbit: { ...state.orbit }
   };
 }

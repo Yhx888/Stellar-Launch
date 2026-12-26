@@ -1,4 +1,4 @@
-import type { FlightState, Vector2 } from "../simulation/types";
+import type { DetachedStage, FlightState, Vector2 } from "../simulation/types";
 import { EARTH, distanceToMoonSurface } from "../simulation/physics";
 import { magnitude, normalize } from "../simulation/vector";
 
@@ -13,6 +13,25 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 function smoothstep(value: number, min: number, max: number) {
   const t = clamp((value - min) / (max - min), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+export class LunarCameraRoll {
+  private tilt?: number;
+
+  update(tilt: number, clearance: number): number {
+    if (clearance >= 115_000) {
+      this.reset();
+      return 0;
+    }
+    // atan2 在月心正下方回绕整圈。先取与前帧最近的等价角，再按高度加权，避免镜头翻转。
+    const turn = 2 * Math.PI;
+    this.tilt = tilt + turn * Math.round(((this.tilt ?? tilt) - tilt) / turn);
+    return this.tilt * (1 - smoothstep(clearance, 6_000, 115_000));
+  }
+
+  reset(): void {
+    this.tilt = undefined;
+  }
 }
 
 /** 全局地图箭头随视野线性缩放，保持克制的小尺寸 */
@@ -44,7 +63,7 @@ export function mapViewHeightForPrediction(
 ): number {
   const safeAspect = Math.max(0.5, aspect);
   // 由弧线本身决定尺度，否则千米级的弹道在地球全景中会缩成一个像素。
-  let needed = points.length ? 0.006 : 0.1;
+  let needed = 0.006;
   for (const point of points) {
     needed = Math.max(needed, Math.abs(point.y - anchor.y), Math.abs(point.x - anchor.x) / safeAspect);
   }
@@ -109,6 +128,9 @@ export function rocketVisualCenterY(currentStage: number): number {
 }
 
 
+// 单拱版画的母稿以 234 单位表示整枚火箭，港口和倒影与它共用一把尺。
+export const PRINT_UNIT = 2 * rocketVisualCenterY(0) / 234;
+
 export function mapHeight(
   state: FlightState, anchor: Vector2, points: readonly Vector2[], width: number, height: number,
   previous: FlightState | undefined, previousHeight: number, delta: number
@@ -125,24 +147,75 @@ export function mapHeight(
   return Math.max(minimum, clamp(target, previousHeight / factor, previousHeight * factor));
 }
 
-export function rocketPose(state: FlightState, anchor: Vector2, moon: Vector2, height: number) {
+// 离架先保持侧视比例。等台面从画面下缘退出，再逐渐扩大视野，避免近景像模型一样缩小。
+export function flightWindow(altitude: number, lunar: boolean): number {
+  const above = Math.max(0, altitude - 270);
+  const distance = lunar ? altitude : above * above / (above + 1600);
+  return (580 + 2.8 * distance + 21_000 * -Math.expm1(-distance / 8_000)) * MAP_SCALE;
+}
+
+/** 分级瞬间先沿用旧比例，随后在一秒内把取景重点移到剩下的箭体。 */
+export function stageFraming(state: FlightState) {
+  return separationScale(state.elapsed, state.detached) * separationScale(state.elapsed, state.earlierStage);
+}
+
+export function separationScale(elapsed: number, stage?: DetachedStage) {
+  if (!stage) return 1;
+  const half = (level: number) => rocketVisualCenterY(level) - stageBottomY(level);
+  const ratio = half(stage.index+1) / half(stage.index);
+  return ratio + (1-ratio) * smoothstep(elapsed-stage.releasedAt, 0, 3);
+}
+
+/** 两颗天体附近都按离地距离拉近，重力切换、时间倍率不影响取景。 */
+export function rocketLength(state: FlightState, moonHeight = distanceToMoonSurface(state.position, state.elapsed)) {
+  const h = Math.max(0, Math.min(state.altitude, moonHeight));
+  const base = 2 * HALF_ROCKET_PIXELS - 17 * smoothstep(h, 1_500, 38_000)
+    - 27 * smoothstep(h, 33_000, 165_000)
+    - 25 * smoothstep(Math.log1p(h/150_000), Math.log(2), Math.log(15));
+  return base * stageFraming(state);
+}
+
+export function scaleBar(height: number, viewHeight: number) {
+  const perPixel = viewHeight / height / MAP_SCALE;
+  const target = 116 * perPixel;
+  const decade = 10 ** Math.floor(Math.log10(target));
+  const metres = (target >= 5*decade ? 5 : target >= 2*decade ? 2 : 1) * decade;
+  return { metres, pixels: metres / perPixel };
+}
+
+export function rocketPose(state: FlightState, anchor: Vector2, moon: Vector2, height: number, outline: readonly Vector2[]) {
   const moonHeight = distanceToMoonSurface(state.position, state.elapsed);
   const lunar = moonHeight < state.altitude;
   const h = Math.max(0, Math.min(state.altitude, moonHeight));
-  const viewHeight = (580 + 2.8 * h + 21_000 * -Math.expm1(-h / 8_000)) * MAP_SCALE;
+  const viewHeight = flightWindow(h,lunar);
   const center = rocketVisualCenterY(state.currentStage);
   const half = center - stageBottomY(state.currentStage);
-  const scale = HALF_ROCKET_PIXELS * viewHeight / (Math.max(1, height) * half);
+  const length = rocketLength(state, moonHeight);
+  const scale = length * .5 * viewHeight / (Math.max(1, height) * half);
   const padUnit = HALF_ROCKET_PIXELS * 580 * MAP_SCALE / (Math.max(1, height) * rocketVisualCenterY(0));
   const ax = Math.cos(state.angle), ay = Math.sin(state.angle);
   const normal = normalize({ x: anchor.x - (lunar ? moon.x : 0), y: anchor.y - (lunar ? moon.y : 0) });
   const outward = ax * normal.x + ay * normal.y;
-  // 贴地时相机与箭体一起抬高，喷口不能穿入表面。
-  const lift = half * scale * (1 - smoothstep(h, 0, 300));
-  const clearance = outward > 0 ? Math.max(0, h * MAP_SCALE / outward + lift - half * scale) : Infinity;
-  const x = anchor.x + ax * lift, y = anchor.y + ay * lift;
+  // 月面接触点可能在支腿或鼻锥。沿当地法线托住真实轮廓，保留玩家飞出的姿态。
+  // 刚离架就分级时，物理锚点仍在原喷口。先为脱离的级段留出全长，避免它穿入台面。
+  const stack = !lunar && h < 1200 ? 2/stageFraming(state) - 1 : 1;
+  // 末段同步收窄视野。按投影高度抬起支腿，月面就不会在下降中反向滑走。
+  const blend = lunar ? smoothstep(h/viewHeight, 0, 300/flightWindow(300,true)) : smoothstep(h, 240, 1200);
+  const lift = half * scale * stack * (1 - blend);
+  let x = anchor.x + ax * lift, y = anchor.y + ay * lift;
+  let bottom = h * MAP_SCALE + (lift - half * scale) * outward;
+  if (lunar && h < 300) {
+    const lateral = normal.x * ay - normal.y * ax;
+    let support = 0;
+    for (const p of outline) support = Math.max(support, -p.x * lateral - p.y * outward);
+    const offset = support * lift / half;
+    x = anchor.x + normal.x * offset;
+    y = anchor.y + normal.y * offset;
+    bottom = h * MAP_SCALE + offset - half * scale * outward;
+  }
+  const clearance = outward > 0 ? Math.max(0, bottom / outward) : Infinity;
   return {
-    viewHeight, scale, padUnit, maxFlame: clearance / (2 * FLAME_HALF_HEIGHT * scale),
+    viewHeight, length, scale, padUnit, maxFlame: clearance / (2 * FLAME_HALF_HEIGHT * scale),
     x, y, originX: x - ax * center * scale, originY: y - ay * center * scale
   };
 }

@@ -12,6 +12,7 @@ export class FrameLoop {
   constructor(private readonly scheduler: Scheduler, private readonly draw: (delta: number) => boolean) {}
 
   get blocked() { return this.disposed || this.reasons.size > 0; }
+  get stepping() { return this.manual; }
 
   private cancel(): void {
     if (this.handle !== undefined) this.scheduler.cancelAnimationFrame(this.handle);

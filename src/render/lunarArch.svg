@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sunlit" x2=".14" y2="1">
+      <stop stop-color="#ff7a52"/><stop offset="1" stop-color="#ffb66b"/>
+    </linearGradient>
+    <linearGradient id="echo" x2="0" y2="1">
+      <stop stop-color="#eb865e" stop-opacity=".28"/><stop offset="1" stop-color="#f89775" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- 岩层在月海的背光面形成单个拱口，回应发射港。 -->
+  <path fill="url(#sunlit)" d="M711 441 773 425 815 387 869 289 934 253 1057 234 1159 256 1238 325 1280 340V466H1145A116 116 0 1 0 913 466H768Z"/>
+  <path fill="#e67753" d="M914 466 905 422 913 380 944 352 997 330 1052 337 1115 378 1147 454 1203 454 1280 421V466H1145A116 116 0 1 0 913 466Z"/>
+  <path fill="#ffe4a1" d="M865 296 934 253 1057 234 1159 256 1053 240 935 257Z"/>
+  <path fill="url(#echo)" d="M768 466H913A116 116 0 0 0 1145 466H1280V608H862Z"/>
+  <path fill="#fff0bd" d="M727 466H1280V468H881ZM869 480H1118L920 482Z"/>
+  <path fill="#ffae6a" d="M0 364 134 391 239 435 341 459H0Z"/>
+  <path fill="url(#echo)" d="M0 459H341L151 523 0 540Z"/>
+</svg>

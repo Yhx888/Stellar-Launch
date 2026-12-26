@@ -33,18 +33,22 @@ function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: numb
   // 避免在发射台上积累角速度，点火瞬间猛烈释放。
   if (onPad && (!state.ignited || state.throttle === 0)) return supported();
 
-  const angularVelocity = state.angularVelocity * Math.exp(-ANGULAR_DAMPING * dt);
-  const angle = state.angle + (state.angularVelocity - angularVelocity) / ANGULAR_DAMPING;
   const thrust = state.ignited ? stage.thrust * state.throttle / state.mass : 0;
   const accelerationAt = (p: Vector2, v: Vector2, h: number, t: number, attitude: number) => {
     const gravity = coastGravity(p, t, body);
-    const drag = dragAcceleration(v, h, state.mass, stage.dragCoefficient, stage.referenceArea);
+    const drag = dragAcceleration(v, h, state.mass, stage.dragCoefficient, stage.referenceArea,
+      state.aerodynamics ? attitude : undefined);
     return {
       x: gravity.x + drag.x + Math.cos(attitude) * thrust,
-      y: gravity.y + drag.y + Math.sin(attitude) * thrust
+      y: gravity.y + drag.y + Math.sin(attitude) * thrust,
+      angular: drag.angular
     };
   };
   const accelerationVector = accelerationAt(state.position, state.velocity, altitudeAtStart, state.elapsed, state.angle);
+  // 两端气动力矩各作用半步，中间的阻尼转动解析求解，真空退化为原来的指数衰减。
+  const initialRate = state.angularVelocity + accelerationVector.angular * dt / 2;
+  const angularVelocity = initialRate * Math.exp(-ANGULAR_DAMPING * dt);
+  const angle = state.angle + (initialRate - angularVelocity) / ANGULAR_DAMPING;
   if (onPad && dot(accelerationVector, normalize(state.position)) <= 0) {
     return {
       ...supported(), angularVelocity, angle
@@ -73,7 +77,7 @@ function advanceSegment(state: VehicleMotion, stage: RocketStageConfig, dt: numb
   return {
     position,
     velocity,
-    angularVelocity,
+    angularVelocity: angularVelocity + finalAcceleration.angular * dt / 2,
     angle,
     altitude,
     elapsed,

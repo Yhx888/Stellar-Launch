@@ -2,8 +2,7 @@ import type { GameEvent, Screen } from "../game/application";
 import type { ControlInput } from "../simulation/types";
 import { byId } from "./hud";
 
-const notices: Record<Exclude<GameEvent, "ignited" | "restarted">, [string, number?]> = {
-  guide: ["飞行指引已开启"],
+const notices: Record<Exclude<GameEvent, "ignited" | "restarted" | "guide">, [string, number?]> = {
   enteredOrbit: ["稳定轨道 · 自由飞行"],
   orbit: ["稳定轨道达成 · 环绕飞行已解锁", 5000],
   landed: ["月面软着陆成功 · 任务完成", 6000],
@@ -12,6 +11,7 @@ const notices: Record<Exclude<GameEvent, "ignited" | "restarted">, [string, numb
   lastStage: ["已是最末级 · 无需再分离"],
   separated: ["级段分离完成"],
   automatic: ["自动驾驶已接管"],
+  takeoverUnavailable: ["当前航迹无法接管，保持手动。按 R 恢复检查点", 4500],
   manual: ["已切换手动驾驶"],
   automaticSpeed: ["自动驾驶正在调速，按 A 切回手动"],
   speedLocked: ["稳定入轨后可调整时间倍率"]
@@ -42,11 +42,12 @@ export function createShell(unlocked: boolean) {
     timer = window.setTimeout(dismiss, duration);
   }
 
-  function report(event: GameEvent, stageName: string): void {
-    if (event === "restarted") {
+  function report(event: GameEvent, stageName: string, atPad = false): void {
+    if (event === "restarted" || event === "guide") {
       dismiss();
       notice.textContent = "";
-    } else if (event === "ignited") notify(stageName + "点火");
+    } else if (event === "recovered" && atPad) notify("已返回发射台，按 Space 重新点火", 4500);
+    else if (event === "ignited") notify(stageName + "点火");
     else notify(...notices[event]);
   }
 
@@ -68,9 +69,10 @@ export function createShell(unlocked: boolean) {
     pause.title = screen === "pause" ? "继续" : "暂停";
     pause.setAttribute("aria-label", pause.title);
     map.hidden = screen === "title";
-    map.title = mapMode ? "返回火箭视角（M）" : "查看全局航线（M）";
+    map.title = mapMode ? "返回火箭视角（M）" : "模拟视角 · 查看全局航线（M）";
     map.setAttribute("aria-pressed", String(mapMode));
-    byId("map-mode-label").textContent = mapMode ? "火箭" : "地图";
+    map.setAttribute("aria-label", map.title);
+    byId("map-mode-label").textContent = mapMode ? "火箭" : "模拟";
     byId("key-up").classList.toggle("active", controls.throttleUp);
     byId("key-down").classList.toggle("active", controls.throttleDown);
     byId("key-left").classList.toggle("active", controls.turnLeft);

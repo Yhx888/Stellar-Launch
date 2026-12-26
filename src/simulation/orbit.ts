@@ -408,14 +408,15 @@ function lunarEllipse(state: Motion): Trajectory | undefined {
     if (!i) return state;
     const center = moonPosition(elapsed), speed = moonVelocity(elapsed);
     return { position: { x: center.x + position.x, y: center.y + position.y },
-      velocity: { x: speed.x + velocity.x, y: speed.y + velocity.y }, elapsed, gravityModel: state.gravityModel };
+      velocity: { x: speed.x + velocity.x, y: speed.y + velocity.y }, elapsed,
+      gravityModel: state.gravityModel, aerodynamics: state.aerodynamics };
   });
   return trajectory(inertial, "lunar-closed");
 }
 
 /** 两种视角共用的瞬时轨道。反向段是当前圆锥曲线的延长线，与实际航迹分开。 */
 export function mapOrbit(
-  state: Motion & { orbit: OrbitalElements }, vehicle?: Airframe
+  state: Motion & { orbit: OrbitalElements }, vehicle?: Airframe, afterBurn = false
 ): Trajectory & { behind: Vector2[] } {
   const { position, velocity, orbit } = state;
   if (!Number.isFinite(position.x + position.y + velocity.x + velocity.y + state.elapsed + orbit.eccentricity)) {
@@ -427,8 +428,11 @@ export function mapOrbit(
   const period = 2 * Math.PI * Math.sqrt(a ** 3 / EARTH.mu);
   let forward: Trajectory | undefined;
   const transfer = ap >= MOON.orbitRadius - MOON_SOI_RADIUS && pe <= MOON.orbitRadius + MOON_SOI_RADIUS;
-  const reentry = vehicle && orbit.periapsis < 0 && dot(position, velocity) < 0
-    && magnitude(position) < EARTH.radius + EARTH.atmosphereHeight;
+  // 主线上升段保留地表两交点。再入和短点火后按实际阻力预报，避免低近地点假闭合。
+  const descending = dot(position, velocity) < 0;
+  const reentry = vehicle && (state.aerodynamics
+    ? orbit.periapsis < 100_000 && (descending || afterBurn || orbit.periapsis >= 0)
+    : orbit.periapsis < 0 && descending && magnitude(position) < EARTH.radius + EARTH.atmosphereHeight);
   if (transfer || !Number.isFinite(a) || reentry) {
     const limit = Math.max(CONIC_MAX_RADIUS, magnitude(position) * 1.5);
     const local = lunarEllipse(state);
@@ -444,7 +448,7 @@ export function mapOrbit(
       && forward.samples.every(s => distanceToMoonSurface(s.position, s.elapsed) > MOON_SOI_RADIUS - MOON.radius)) {
       return ellipse(state, a, e, EARTH.mu, true);
     }
-    if (e < 1e-8) return { ...forward, behind: [] };
+    if (e < 1e-8 || (reentry && !transfer && orbit.periapsis >= 0)) return { ...forward, behind: [] };
     if (ap > limit) {
       const behind = dot(position, velocity) > 0 ? departureArc(position, velocity, orbit) : [];
       return { ...forward, behind };
@@ -484,7 +488,8 @@ function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolea
         const elapsed = state.elapsed + (angle - start - e * (s - Math.sin(start))) / n;
         if (elapsed <= samples.at(-1)!.elapsed) continue;
         const rate = n / (1 - e * c);
-        samples.push({ position: p, velocity: rotate(-a * s * rate, b * c * rate), elapsed, gravityModel: state.gravityModel });
+        samples.push({ position: p, velocity: rotate(-a * s * rate, b * c * rate), elapsed,
+          gravityModel: state.gravityModel, aerodynamics: state.aerodynamics });
       }
       from = to;
     };
@@ -499,7 +504,8 @@ function ellipse(state: Motion, a: number, e: number, mu: number, closed: boolea
   }
   if (forward) return { ...forward, behind };
   sampleArc(closed ? start + 2 * Math.PI : 2 * Math.PI - surface, false);
-  if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period, gravityModel: state.gravityModel };
+  if (closed) samples[samples.length - 1] = { position, velocity, elapsed: state.elapsed + period,
+    gravityModel: state.gravityModel, aerodynamics: state.aerodynamics };
   return { ...trajectory(samples, closed ? "closed" : "earth-impact"), behind };
 }
 

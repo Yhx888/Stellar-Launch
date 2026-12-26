@@ -1,6 +1,6 @@
 import type { RocketConfig } from "../simulation/types";
 import { dot, magnitude, normalize } from "../simulation/vector";
-import { burnPreviewSeconds } from "../simulation/flight";
+import { burnPreviewSeconds, refreshForces } from "../simulation/flight";
 import { FlightPredictions } from "./prediction";
 import { applyKeyAction, createControlState, isFlightKey, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
@@ -67,7 +67,8 @@ export class FlightSession {
     else if (code === "KeyA" || code.startsWith("Arrow")) {
       sim.setControls(applyKeyAction(sim.controls, code, true));
       const before = sim.state;
-      sim.state = nudgeFlightForKey(before, code);
+      const next = nudgeFlightForKey(before, code);
+      if (next !== before) sim.state = refreshForces(next, sim.config);
       sim.mission.onThrottleChange(sim.state, before.throttle > 0);
     }
   }

@@ -4,11 +4,13 @@ Fly a three-stage rocket from a coastal launch pad into Earth orbit. Steer throu
 
 A playable desktop browser game built with TypeScript, Three.js and Vite. The current interface is in Simplified Chinese. The controls and contribution guide below are in English.
 
-![The three-stage vehicle at sunrise above the coastal launch complex](screenshots/2026-12-22/refined/1440-gate.jpg)
+**Sunrise over a mirrored sea.** Launch from a single arch, watch the Moon's reflection scatter into starlight, and find Earth's reflection at the landing site. Each stage keeps the same ivory silhouette, solid round porthole and fine internal seams. The [scene review](VISUAL_PLAN.md) follows the new artwork through the flight.
+
+![A three-stage rocket against the rising sun above a single arch](screenshots/2026-12-26/1440-print-home.jpg)
 
 | Third-stage ignition | Earth orbit | Lunar touchdown |
 | --- | --- | --- |
-| ![Rocket view during injection](screenshots/2026-12-22/refined/1440-stage3.jpg) | ![Full orbit with apsis markers](screenshots/2026-12-22/refined/1440-orbit.jpg) | ![Vehicle resting on the lunar surface](screenshots/2026-12-22/refined/1440-realtime.jpg) |
+| ![Rocket view during injection](screenshots/2026-12-26/1440-print-engine3.jpg) | ![Full orbit with apsis markers](screenshots/2026-12-26/1440-print-manual-map.jpg) | ![Vehicle on the lunar surface](screenshots/2026-12-26/1440-print-touchdown.jpg) |
 
 ## Where help is needed
 
@@ -39,7 +41,7 @@ Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/).
 
 **First flight** — Press **A** on the pad to see the entire assisted mission in under five minutes. Switch to the map with **M** during the transfer window. Switch back for descent. After touchdown, press **R** to return to the stable orbit checkpoint.
 
-**Manual flight** — Press **Space** for full thrust. Begin pitching right above 2 km. At roughly 35 km and 105 km, press Space once to separate and again to light the next stage. Aim for a periapsis of at least 100 km and eccentricity below 0.12. Reduce throttle to zero once stable.
+**Manual flight** — Press **Space** for full thrust. Begin pitching right above 2 km. At roughly 35 km and 105 km, press Space once to separate. Coast if needed, then press Space again to ignite the next stage. Aim for a periapsis of at least 100 km and eccentricity below 0.12. Reduce throttle to zero once stable.
 
 | Input | Action |
 | --- | --- |
@@ -47,7 +49,10 @@ Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/).
 | ← / → | Rotate counterclockwise / clockwise |
 | Space | Ignite the current stage or separate a lit stage |
 | A | Toggle autopilot. Any arrow key immediately returns control to the pilot |
-| M | Switch between rocket view and map |
+| M | Switch between the rocket camera and the trajectory map |
+| Scroll wheel or + / − | Zoom either camera. On the map, zoom follows the pointer |
+| Left drag | Pan the trajectory map |
+| F or double-click | Reset the rocket zoom or refit the full trajectory |
 | + 推力预估 | Click while thrusting to compare the coast path with a short continued burn |
 | Esc / R | Pause or resume / restore the last safe checkpoint |
 | T | Cycle 1×, 2×, 4×, 16× and 64× in manual free flight |
@@ -56,9 +61,10 @@ Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/).
 
 - **Predictable flight.** Take inspiration from the readable orbital planning in *Spaceflight Simulator*. A pilot should see how a small input changes the projected path and be able to fly it. Use SI units, a fixed 1/120 s step and one shared flight state. The 3× launch pace changes the number of steps.
 - **Honest trajectories.** In unpowered vacuum flight around one body, the path is a conic relative to that body. At a moving lunar boundary, preserve Earth-frame position and velocity. Thrust, atmospheric drag and changes of reference body can produce a more complex path. Keep every true contact point and never force a transfer into a closed ellipse.
-- **Two consistent cameras.** Keep the rocket centered at 112 CSS pixels from nose to nozzle in every stage. Local view may crop a long arc. The map fits the full forecast. Both use the same prediction. Enabling the burn estimate must leave the primary line unchanged.
+- **Two cameras, one forecast.** Keep the active stage centered in the rocket camera. At default zoom its apparent length changes gradually from 112 CSS pixels at launch to about 68 in low orbit and 43 in deep space. Let the player zoom back in, pan the trajectory map and restore automatic framing. The thrust estimate leaves the primary line unchanged.
 - **Clear guidance.** A new player should be able to launch, stage and reach orbit using the in-game prompts alone. Manual control is the default. Show the next action and update it as soon as the player takes over.
-- **Original art in motion.** Use *Monument Valley* as a reference for composition, depth and restraint. Aim for a frame worth keeping during a turn, a pause or a landing. Protect the silhouette, telemetry and path contrast. Use original environments, models and artwork.
+- **Original art in motion.** Draw the port, rocket, terrain and celestial bodies in profile. Use overlapping silhouettes, cut-paper shadows and restrained parallax for depth. Take inspiration from the palette and negative space of *Monument Valley*. Keep the rocket, instruments and flight path legible through every transition.
+- **Physical feedback.** Model transonic drag and attitude response consistently in flight and numerical forecasts. Conserve momentum at separation. Capture descent speed, lateral drift and tilt just before lunar contact. Keep the assisted mission under five minutes.
 
 The first release focuses on one fixed three-stage vehicle with unlimited propellant, Earth and one moving Moon. The lunar orbital radius is compressed to 20,000 km for play. Vehicle assembly, extra planets, multiplayer, audio, native clients and touch controls are outside this release.
 
@@ -83,6 +89,6 @@ Keep the simulation and game modules independent of Three.js, the DOM and browse
 
 ### Baseline and references
 
-At [945ddae](https://github.com/Yhx888/star-launch-web/commit/945ddaecf981a737d9f411234c7a8f9c93256eb7), 284 tests passed. The three viewport runs checked 67,776 fixed-input frames. A separate 1440×900 real-time flight landed in 291.79 s at 59.94 FPS with a 17.5 ms maximum interval. An earlier 304.3 ms stall remains unexplained. These figures describe one test environment.
+The December 27 local build passed 444 tests. The three viewport runs checked 67,782 fixed-input frames. Each manual flight entered stable orbit and each assisted flight landed on the Moon. The [handoff](HANDOFF.md) records frame timing separately and retains the earlier measurements for comparison.
 
 The detailed project documents are in Chinese. [AGENTS.md](AGENTS.md) defines the product rules and acceptance criteria. [HANDOFF.md](HANDOFF.md) records measurements and reproduction steps. [VISUAL_PLAN.md](VISUAL_PLAN.md) compares successive builds. The maintainer's machine-specific tooling paths are not needed to run the game.

@@ -22,6 +22,17 @@ export function formatAltitude(value: number): string {
   return value >= 10_000 ? `${(value / 1_000).toFixed(1)} km` : `${Math.max(0, Math.round(value))} m`;
 }
 
+export function missionTime(elapsed: number): string {
+  const seconds = Math.floor(elapsed);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+}
+
+export function approachSpeed(value: number): string {
+  if (Math.abs(value) >= 100) return formatSignedSpeed(value);
+  return `${(Math.abs(value) < .005 ? 0 : value).toFixed(2)} m/s`;
+}
+
 export function formatApsis(value: number): string {
   if (value === Infinity) return "逃逸";
   if (value < 0) return "地表以下";

@@ -109,6 +109,15 @@ describe("界面数据", () => {
     expect(guidance.detail).toContain("Space");
   });
 
+  test("自动驾驶在二级分离后的滑行期间不会宣称正在加速抬升近地点", () => {
+    const base = createInitialFlightState(rocketConfig);
+    const state = { ...base, currentStage: 2, altitude: 107_000, ignited: true, throttle: 0,
+      orbit: { ...base.orbit, apoapsis: 185_000 }, velocity: { x: 450, y: 1000 } };
+    const guide = flightGuidance(state, "INSERTION", true, "ASCENT");
+    expect(guide.title).toContain("滑行");
+    expect(guide.detail).toContain("70 km");
+  });
+
   test("自由飞行不再显示上升阶段指引", () => {
     const guidance = flightGuidance(createInitialFlightState(rocketConfig), "FREE_FLIGHT", false);
 
@@ -172,6 +181,16 @@ test("手册说明当前弹道与推力预估，火箭视角也能操作图例",
   const app = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   expect(html.slice(html.indexOf('id="help-menu"'))).toContain("推力预估");
   expect(app).not.toMatch(/"map-legend"\)\.hidden\s*=.*scene\.mapMode/);
+});
+
+test("两套镜头提供独立缩放与复位入口，进阶遥测按需展开，手册说明模拟视角手势", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const id of ["zoom-in", "zoom-out", "fit-view"]) {
+    expect(html).toMatch(new RegExp('<button id="' + id + '"[^>]*aria-label='));
+  }
+  expect(html).toMatch(/<details[^>]*>\s*<summary>.*遥测/);
+  const guide = html.slice(html.indexOf('id="help-menu"'));
+  for (const phrase of ["模拟视角","滚轮","拖动","复位"]) expect(guide).toContain(phrase);
 });
 
 test("页面声明图标以避免浏览器请求缺失的 favicon.ico", () => {

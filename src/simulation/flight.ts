@@ -1,12 +1,13 @@
 import { orbitalElements, mapOrbit } from "./orbit";
-import { EARTH, moonVelocity } from "./physics";
+import { EARTH, moonPosition, moonVelocity } from "./physics";
 import { advanceMotion } from "./dynamics";
 import { relativeMotion, traceStep } from "./world";
 import { trajectory, type Trajectory } from "./transfer";
-import type { FlightState, Motion, RocketConfig, Vector2 } from "./types";
+import type { DetachedStage, FlightState, Motion, RocketConfig, Vector2 } from "./types";
 
 // 月面软着陆阈值：相对月球速度低于此值视为成功着陆而非坠毁
 export const MOON_LANDING_SPEED_LIMIT = 18;
+export const SEPARATION_SECONDS = 4.5;
 
 export function massForStage(config: RocketConfig, stageIndex: number): number {
   return config.payloadMass + config.stages.slice(stageIndex).reduce((sum, stage) => sum + stage.wetMass, 0);
@@ -18,6 +19,7 @@ export function createInitialFlightState(config: RocketConfig, gravityModel: Fli
   const mass = massForStage(config, 0);
   return {
     gravityModel,
+    aerodynamics: gravityModel === "patched" ? "compressible" : undefined,
     position,
     velocity,
     angle: Math.PI / 2,
@@ -38,14 +40,60 @@ export function createInitialFlightState(config: RocketConfig, gravityModel: Fli
   };
 }
 
+/** 指令可能早于下一个固定步被展示或存档。零步长只结算当下受力，旧回放保留原读数。 */
+export function refreshForces(state: FlightState, config: RocketConfig): FlightState {
+  if (!state.aerodynamics || state.landed || state.crashed) return state;
+  const { acceleration, dynamicPressure, prevRadialVel } = advanceMotion(state, config.stages[state.currentStage]!, 0);
+  return { ...state, acceleration, dynamicPressure, prevRadialVel };
+}
+
 export function separateStage(state: FlightState, config: RocketConfig): FlightState {
   if (state.currentStage >= config.stages.length - 1) return state;
   const currentStage = state.currentStage + 1;
-  return {
+  const upper = {
     ...state,
     currentStage,
     mass: massForStage(config, currentStage),
     ignited: false
+  };
+  if (!state.aerodynamics || state.altitude <= .001) return refreshForces(upper, config);
+
+  // 弹簧只赋予两段 1.5 m/s 的轴向相对速度。按对方质量分配速度增量，保持质心速度不变。
+  const release = (mass: number) => ({
+    x: state.velocity.x + 1.5 * mass / state.mass * Math.cos(state.angle),
+    y: state.velocity.y + 1.5 * mass / state.mass * Math.sin(state.angle)
+  });
+  const detached = {
+    index: state.currentStage, releasedAt: state.elapsed, position: state.position,
+    velocity: release(-upper.mass), angle: state.angle, angularVelocity: state.angularVelocity
+  };
+  const velocity = release(state.mass - upper.mass);
+  const orbit = orbitalElements({ position: state.position, velocity });
+  return refreshForces({ ...upper, velocity, detached, earlierStage: state.detached, orbit }, config);
+}
+
+function coastStage(state: FlightState, stage: DetachedStage, config: RocketConfig, dt: number) {
+  if (state.elapsed + dt - stage.releasedAt >= SEPARATION_SECONDS) return;
+  const hardware = config.stages[stage.index]!;
+  const next = advanceMotion({
+    ...stage, elapsed: state.elapsed, gravityModel: state.gravityModel, aerodynamics: state.aerodynamics,
+    mass: hardware.wetMass, ignited: false, throttle: 0
+  }, hardware, dt);
+  const { position, velocity, angle, angularVelocity } = next;
+  if (next.altitude <= 0 || relativeMotion(next, "moon").gap <= 0 || !Number.isFinite(position.x + position.y)) return;
+  return { ...stage, position, velocity, angle, angularVelocity };
+}
+
+/** 接触前后分别读数。法向向下为正，切向以当地顺时针为正。 */
+export function moonInstruments(state: Motion & { angle: number }) {
+  const m = moonPosition(state.elapsed), v = moonVelocity(state.elapsed);
+  const normal = Math.atan2(state.position.y - m.y, state.position.x - m.x);
+  const x = Math.cos(normal), y = Math.sin(normal);
+  const vx = state.velocity.x - v.x, vy = state.velocity.y - v.y;
+  return {
+    descent: -(vx * x + vy * y),
+    drift: vx * y - vy * x,
+    tilt: Math.atan2(Math.sin(state.angle - normal), Math.cos(state.angle - normal))
   };
 }
 
@@ -60,8 +108,11 @@ export function stepFlight(state: FlightState, config: RocketConfig, dt: number)
   if (next.altitude === 0 && next.velocity.x === 0 && next.velocity.y === 0) return { ...state, ...next };
   const { sample, impact } = traceStep(state, next, at);
   const resolved = { ...state, ...sample, orbit: orbitalElements(sample) };
+  if (state.detached) resolved.detached = impact ? undefined : coastStage(state, state.detached, config, dt);
+  if (state.earlierStage) resolved.earlierStage = impact ? undefined : coastStage(state, state.earlierStage, config, dt);
   if (!impact) return resolved;
   const stopped = { ...resolved, impact, ignited: false, throttle: 0, angularVelocity: 0 };
+  if (impact === "moon" && state.aerodynamics) stopped.contact = moonInstruments(sample);
   if (impact === "earth" || relativeMotion(sample, "moon").speed > MOON_LANDING_SPEED_LIMIT) {
     return { ...stopped, crashed: true };
   }
@@ -81,8 +132,8 @@ export function predictFlightPath(state: FlightState, config: RocketConfig, hori
   return forecastFlight(state, config, horizon, dt, burnPreviewSeconds(state.altitude, 60)).points;
 }
 
-export function coastOrbit(state: FlightState, config: RocketConfig) {
-  return mapOrbit(state, { mass: state.mass, stage: config.stages[state.currentStage]! });
+export function coastOrbit(state: FlightState, config: RocketConfig, afterBurn = false) {
+  return mapOrbit(state, { mass: state.mass, stage: config.stages[state.currentStage]! }, afterBurn);
 }
 
 export function forecastFlight(
@@ -95,8 +146,11 @@ export function forecastFlight(
   const thrusting = state.ignited && state.throttle > 0;
   const duration = thrusting ? Math.min(horizon, burnSeconds) : 0;
   const samples: Motion[] = [state];
-  let current = state;
-  const steps = Math.max(1, Math.ceil(duration / Math.min(0.25, dt)));
+  // 脱落级不再影响主箭。推力变化和残余转动对落点敏感，积分步长比绘图间隔更短。
+  let current = state.detached || state.earlierStage ? { ...state, detached: undefined, earlierStage: undefined } : state;
+  const spacing = Math.min(state.aerodynamics ? .1 : .25, dt);
+  const substeps = state.aerodynamics ? Math.ceil(spacing / .025) : 1;
+  const steps = Math.max(1, Math.ceil(duration / spacing)) * substeps;
   if (steps > 10_000) return trajectory(samples, "budget");
   const interval = duration / steps;
   for (let i = 0; i < steps && duration > 0; i++) {
@@ -107,10 +161,10 @@ export function forecastFlight(
       return trajectory(samples, next.impact === "earth" ? "earth-impact" : "invalid");
     }
     current = next;
-    samples.push(current);
+    if ((i + 1) % substeps === 0) samples.push(current);
   }
   if (duration >= horizon) return trajectory(samples, "time");
-  const coast = coastOrbit({ ...current, orbit: orbitalElements(current) }, config);
+  const coast = coastOrbit({ ...current, orbit: orbitalElements(current) }, config, duration > 0);
   if (!thrusting) return coast;
   return trajectory(samples.concat(coast.samples.slice(1)), coast.end, coast.approach);
 }

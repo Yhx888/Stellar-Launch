@@ -1,4 +1,4 @@
-import type { Vector2 } from "./types";
+import type { FlightState, Vector2 } from "./types";
 import { add, magnitude, scale } from "./vector";
 
 export const EARTH = {
@@ -82,19 +82,57 @@ export function atmosphericDensity(altitude: number): number {
   return EARTH.surfaceDensity * Math.exp(-altitude / EARTH.scaleHeight);
 }
 
+/** 干空气声速，单位 m/s。标准大气分层温度只用于声速，高于 85 km 沿用顶层温度。 */
+export function speedOfSound(altitude: number): number {
+  const h = Math.min(85_000, Math.max(0, altitude));
+  const kelvin = h < 11_000 ? 288.15 - .0065 * h
+    : h < 20_000 ? 216.65
+    : h < 32_000 ? 216.65 + .001 * (h - 20_000)
+    : h < 47_000 ? 228.65 + .0028 * (h - 32_000)
+    : h < 51_000 ? 270.65
+    : h < 71_000 ? 270.65 - .0028 * (h - 51_000)
+    : 214.65 - .002 * (h - 71_000);
+  return Math.sqrt(1.4 * 287.05 * kelvin);
+}
+
+export function airData({ velocity, altitude, angle }: Pick<FlightState, "velocity" | "angle" | "altitude">) {
+  const speed = magnitude(velocity);
+  if (speed === 0 || altitude >= EARTH.atmosphereHeight) return { mach: 0, angleOfAttack: 0 };
+  const alpha = angle - Math.atan2(velocity.y, velocity.x);
+  return { mach: speed / speedOfSound(altitude), angleOfAttack: Math.atan2(Math.sin(alpha), Math.cos(alpha)) };
+}
+
+function ramp(value: number, low: number, high: number): number {
+  const t = Math.min(1, Math.max(0, (value - low) / (high - low)));
+  return t * t * (3 - 2 * t);
+}
+
 export function dragAcceleration(
   velocity: Vector2,
   altitude: number,
   mass: number,
   dragCoefficient: number,
-  referenceArea: number
-): Vector2 {
+  referenceArea: number,
+  angle?: number
+) {
   const density = atmosphericDensity(altitude);
-  if (density === 0) return { x: 0, y: 0 };
+  if (density === 0) return { x: 0, y: 0, angular: 0 };
   const speed = magnitude(velocity);
-  if (speed === 0) return { x: 0, y: 0 };
-  const force = 0.5 * density * speed * speed * dragCoefficient * referenceArea;
-  return scale(scale(velocity, 1 / speed), -force / mass);
+  if (speed === 0) return { x: 0, y: 0, angular: 0 };
+  const inverse = 1 / speed;
+  let force = 0.5 * density * speed * speed * dragCoefficient * referenceArea;
+  let angular = 0;
+  if (angle !== undefined) {
+    // 以配置中的轴向亚音速系数为基准，跨音速波阻平滑抬升，侧向迎风增加阻力。
+    const mach = speed / speedOfSound(altitude);
+    const wave = 1 + .55 * ramp(mach, .72, 1.08) - .48 * ramp(mach, 1.08, 1.85) - .2 * ramp(mach, 1.5, 3.3);
+    const sine = (velocity.x * Math.sin(angle) - velocity.y * Math.cos(angle)) * inverse;
+    force *= wave * (1 + .85 * sine * sine);
+    // 压力中心在质心后方。将有效力臂与单位质量转动惯量的比值标定为每米 0.00012。
+    angular = -force / mass * sine * .00012;
+  }
+  const a = -force / mass;
+  return { x: velocity.x * inverse * a, y: velocity.y * inverse * a, angular };
 }
 
 export function combinedAcceleration(parts: Vector2[]): Vector2 {

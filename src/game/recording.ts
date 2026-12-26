@@ -1,4 +1,4 @@
-import { massForStage } from "../simulation/flight";
+import { massForStage, MOON_LANDING_SPEED_LIMIT, SEPARATION_SECONDS } from "../simulation/flight";
 import { orbitalElements } from "../simulation/orbit";
 import { EARTH } from "../simulation/physics";
 import { relativeMotion } from "../simulation/world";
@@ -38,9 +38,27 @@ function validFlight(state: FlightState, config: RocketConfig): boolean {
     || ![state.ignited, state.crashed, state.landed].every(v => typeof v === "boolean")) return false;
   if (state.crashed || state.impact !== (state.landed ? "moon" : undefined)) return false;
   if (state.gravityModel !== undefined && state.gravityModel !== "patched" && state.gravityModel !== "perturbed") return false;
+  if (state.aerodynamics !== undefined && (state.aerodynamics !== "compressible" || state.gravityModel !== "patched")) return false;
   const lunar = relativeMotion(state, "moon");
   if (state.altitude < -1e-5 || lunar.gap < -1e-5) return false;
   if (state.landed && (state.ignited || state.throttle !== 0 || lunar.gap > 1e-3 || lunar.speed > 1e-5)) return false;
+  const { contact } = state;
+  if (contact !== undefined && (!state.landed || !contact ||
+    ![contact.descent, contact.drift, contact.tilt].every(Number.isFinite) ||
+    contact.descent < -1e-6 || Math.abs(contact.tilt) > Math.PI ||
+    Math.hypot(contact.descent, contact.drift) > MOON_LANDING_SPEED_LIMIT + 1e-6)) return false;
+  for (const key of ["detached", "earlierStage"] as const) {
+    const part = state[key];
+    if (part === undefined) continue;
+    const offset = key === "detached" ? 1 : 2;
+    if (!state.aerodynamics || state.landed || !part?.position || !part.velocity
+      || part.index < 0 || part.index !== state.currentStage - offset
+      || ![part.position.x, part.position.y, part.velocity.x, part.velocity.y,
+        part.releasedAt, part.angle, part.angularVelocity].every(Number.isFinite)
+      || part.releasedAt < 0 || part.releasedAt > state.elapsed
+      || state.elapsed - part.releasedAt >= SEPARATION_SECONDS) return false;
+  }
+  if (state.detached && state.earlierStage && state.earlierStage.releasedAt > state.detached.releasedAt) return false;
   const height = Math.hypot(state.position.x, state.position.y) - EARTH.radius;
   if (!Number.isFinite(height) || Math.abs(height - state.altitude) > 1e-5) return false;
   const expected = orbitalElements(state);
@@ -58,6 +76,7 @@ function validSnapshot(s: Snapshot, config: RocketConfig): boolean {
   return !!s?.mission && !!s.controls && validFlight(s.state, config) && validFlight(s.mission.checkpoint, config)
     && !s.mission.checkpoint.landed && s.mission.checkpoint.elapsed <= s.state.elapsed
     && (s.mission.checkpoint.gravityModel ?? "perturbed") === (s.state.gravityModel ?? "perturbed")
+    && s.mission.checkpoint.aerodynamics === s.state.aerodynamics
     && [s.controls.autopilot, s.controls.throttleDown, s.controls.throttleUp, s.controls.turnLeft, s.controls.turnRight,
       s.mission.freeFlight, s.prevAutopilot, s.paused].every(v => typeof v === "boolean")
     && FLIGHT_PHASES.includes(s.previousPhase) && FLIGHT_PHASES.includes(s.mission.phase)

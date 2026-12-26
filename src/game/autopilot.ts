@@ -1,4 +1,5 @@
 import type { FlightState, RocketConfig, Vector2 } from "../simulation/types";
+import { coastOrbit } from "../simulation/flight";
 import { dot, magnitude } from "../simulation/vector";
 import { EARTH, MOON, MOON_SOI_RADIUS, moonPosition, moonVelocity } from "../simulation/physics";
 
@@ -68,6 +69,9 @@ function wrapAngle(angle: number): number {
 }
 
 const TLI_APOAPSIS_TARGET = MOON.orbitRadius * 0.99 - EARTH.radius;
+const DESCENT_DISTANCE = MOON_SOI_RADIUS * 0.95;
+const FINAL_APPROACH_HEIGHT = 30_000;
+export const LOW_ORBIT_LIMIT = 2_000_000;
 const ALIGN_WINDOW = 0.16;
 const BURN_WINDOW = 0.05;
 const WAIT_SCALE = 64;
@@ -81,23 +85,35 @@ export class MoonMissionAutopilot {
 
   constructor(private readonly config: RocketConfig) {}
 
-  /** 从任意飞行状态推断当前相位：玩家中途开启自动驾驶时调用 */
-  sync(state: FlightState): void {
+  /** 仅在接管时推断相位。没有可用的制导方案时保留手动驾驶。 */
+  sync(state: FlightState, cutoff?: () => FlightState): boolean {
     if (state.landed) {
       this.phase = "LANDED";
     } else if (this.distanceToMoonCenter(state) <= MOON_SOI_RADIUS) {
       this.phase = "DESCENT";
-    } else if (state.orbit.apoapsis >= TLI_APOAPSIS_TARGET && !state.orbit.stable) {
+    } else if (!state.aerodynamics && state.orbit.apoapsis >= TLI_APOAPSIS_TARGET && !state.orbit.stable) {
+      // 保留旧回放按远地点切换的时机。
       this.phase = "CRUISE";
-    } else if (this.phase === "TLI" && state.ignited && state.throttle > 0 && state.orbit.periapsis >= MIN_PERIAPSIS
+    } else if (this.phase === "TLI" && (!state.aerodynamics || state.orbit.apoapsis < TLI_APOAPSIS_TARGET)
+        && state.ignited && state.throttle > 0 && state.orbit.periapsis >= MIN_PERIAPSIS
         && state.altitude - state.orbit.periapsis <= APOAPSIS_COAST_DISTANCE && Math.abs(this.phaseError(state)) <= BURN_WINDOW) {
       // 短暂接管后仍处于近地点点火窗口。此时偏心率正在增加，重新圆化会抵消已获得的速度。
-      return;
+      return true;
+    } else if (state.aerodynamics && state.orbit.apoapsis + EARTH.radius >= MOON.orbitRadius - DESCENT_DISTANCE) {
+      // 远地点只能说明飞得到月球的轨道带。只有收油后仍会进入下降范围，才允许高速巡航。
+      const { approach } = coastOrbit(cutoff?.() ?? state, this.config);
+      if (approach && approach.altitude + MOON.radius <= DESCENT_DISTANCE) {
+        this.phase = "CRUISE";
+      } else {
+        this.phase = "ASCENT";
+        return this.canCircularize(state);
+      }
     } else if (state.orbit.stable) {
       this.phase = state.throttle > 0.005 ? "SHUTDOWN" : "WAIT";
     } else {
       this.phase = "ASCENT";
     }
+    return true;
   }
 
   plan(state: FlightState): AutopilotPlan {
@@ -113,7 +129,7 @@ export class MoonMissionAutopilot {
       this.phase = "TLI";
     } else if (this.phase === "TLI" && state.orbit.apoapsis >= TLI_APOAPSIS_TARGET) {
       this.phase = "CRUISE";
-    } else if (this.phase === "CRUISE" && this.distanceToMoonCenter(state) <= MOON_SOI_RADIUS * 0.95) {
+    } else if (this.phase === "CRUISE" && this.distanceToMoonCenter(state) <= DESCENT_DISTANCE) {
       this.phase = "DESCENT";
     }
 
@@ -156,6 +172,19 @@ export class MoonMissionAutopilot {
   private distanceToMoonCenter(state: FlightState): number {
     const moon = moonPosition(state.elapsed);
     return Math.hypot(state.position.x - moon.x, state.position.y - moon.y);
+  }
+
+  private canCircularize(state: FlightState): boolean {
+    if (state.altitude <= 120_000 || state.altitude > LOW_ORBIT_LIMIT) return false;
+    const radius = magnitude(state.position);
+    const brake = this.config.stages[state.currentStage]!.thrust * AUTOPILOT_THROTTLE_CAP / state.mass - EARTH.mu / radius ** 2;
+    if (brake <= 0) return false;
+    // 给掉头和建立推力留四秒，再按匀减速估算制动距离。圆化前不能跌回转弯段或冲出近地引力区。
+    const distance = (speed: number) => speed * (4 + speed / (2 * brake));
+    const descent = Math.max(0, -dot(state.position, state.velocity) / radius);
+    const excess = Math.max(0, magnitude(state.velocity) - Math.sqrt(EARTH.mu / radius));
+    return state.altitude - distance(descent) > 120_000
+      && radius + distance(excess) < MOON.orbitRadius - MOON_SOI_RADIUS;
   }
 
   /** 高空闭环圆化：把速度直接收敛到当前半径的圆轨道速度 */
@@ -225,7 +254,16 @@ export class MoonMissionAutopilot {
     const targetDescent = Math.min(4_500, 3 + speed - reserve);
     const deceleration = targetDescent < 4_500 ? brake * targetDescent / speed : 0;
     const radial = dot(relV, up);
-    const lift = gravityMoon + deceleration - 1.2 * (radial + targetDescent);
+    let lift = gravityMoon + deceleration - 1.2 * (radial + targetDescent);
+    if (state.aerodynamics && moonAltitude <= FINAL_APPROACH_HEIGHT && lift <= 0) {
+      // 末段若降得太慢，让月球引力恢复下降，避免掉头向地面加速后转不回来。
+      // 横向速度超过接地目标时仍允许切向制动，低空环月才能脱轨。
+      const drift = relV.x * up.y - relV.y * up.x;
+      if (Math.abs(drift) <= 3) {
+        return { phase: this.phase, targetAngle: Math.atan2(up.y, up.x), throttle: 0, timeScale: 1, ignite: false, stage: false };
+      }
+      lift = 0;
+    }
     // 横向漂移单独阻尼，避免很小的速度误差让箭体反复掉头。
     const command = {
       x: up.x * lift - 0.25 * (relV.x - up.x * radial),
@@ -238,7 +276,7 @@ export class MoonMissionAutopilot {
       phase: this.phase,
       targetAngle: thrustDir,
       throttle: alignment > 0.86 ? Math.min(AUTOPILOT_THROTTLE_CAP, magnitude(command) / maxAccel) : 0,
-      timeScale: moonAltitude > 1_200_000 ? 64 : moonAltitude > 150_000 ? 16 : moonAltitude > 30_000 ? 4 : 1,
+      timeScale: moonAltitude > 1_200_000 ? 64 : moonAltitude > 150_000 ? 16 : moonAltitude > FINAL_APPROACH_HEIGHT ? 4 : 1,
       ignite: !state.ignited,
       stage: false
     };

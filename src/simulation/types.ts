@@ -31,9 +31,21 @@ export type GravityModel = "patched" | "perturbed";
 export interface Motion {
   /** 早期记录没有此字段，按地月摄动模型回放。 */
   gravityModel?: GravityModel;
+  /** 缺省沿用历史常阻力系数和无分离冲量的飞行模型。 */
+  aerodynamics?: "compressible";
   position: Vector2;
   velocity: Vector2;
   elapsed: number;
+}
+
+/** 近距离可见的已分离级段。与主箭共用时刻和引力模型。 */
+export interface DetachedStage {
+  index: number;
+  releasedAt: number;
+  position: Vector2;
+  velocity: Vector2;
+  angle: number;
+  angularVelocity: number;
 }
 
 export interface FlightState extends Motion {
@@ -47,6 +59,10 @@ export interface FlightState extends Motion {
   crashed: boolean;
   landed: boolean;
   impact?: "earth" | "moon" | "invalid";
+  detached?: DetachedStage;
+  /** 两次分离间隔很短时，一级仍在镜头范围内。 */
+  earlierStage?: DetachedStage;
+  contact?: { descent: number; drift: number; tilt: number };
   altitude: number;
   acceleration: number;
   dynamicPressure: number;

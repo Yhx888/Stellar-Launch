@@ -6,7 +6,7 @@ import { FixedStepSimulator } from "./simulator";
 export type Screen = "title" | "help" | "flight" | "pause";
 export type GameEvent = "guide" | "enteredOrbit" | "ignited" | "separated" | "lastStage"
   | "automatic" | "manual" | "automaticSpeed" | "speedLocked" | "restored" | "restarted"
-  | "orbit" | "landed" | "recovered";
+  | "orbit" | "landed" | "recovered" | "takeoverUnavailable";
 
 /** 键盘和工具栏只提交指令。菜单状态不依赖 DOM 显隐，物理回放只记录实际下发的操作。 */
 export class FlightGame {
@@ -101,9 +101,12 @@ export class FlightGame {
         if (sim.state.ignited && sim.state.currentStage === sim.config.stages.length - 1) return "lastStage";
         session.input(code);
         return sim.state.ignited ? "ignited" : "separated";
-      case "KeyA":
+      case "KeyA": {
+        const wasAutomatic = sim.controls.autopilot;
         session.input(code);
-        return sim.controls.autopilot ? "automatic" : "manual";
+        if (wasAutomatic) return "manual";
+        return sim.controls.autopilot ? "automatic" : "takeoverUnavailable";
+      }
       case "KeyT":
         if (sim.controls.autopilot) return "automaticSpeed";
         if (!sim.mission.freeFlight) return "speedLocked";
