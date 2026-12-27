@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="840" viewBox="0 0 1600 840" role="img" aria-labelledby="title detail">
+  <title id="title">Stellar Launch · 星辰发射台</title>
+  <desc id="detail">火箭立在日轮前的单拱海港，海里倒映一轮浅色的月亮。</desc>
+  <defs>
+    <radialGradient id="dawn" cx=".71" cy=".61" r=".55">
+      <stop stop-color="#ffedbd"/>
+      <stop offset="1" stop-color="#fff8e8"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ec7050"/>
+      <stop offset=".72" stop-color="#f59a69"/>
+      <stop offset="1" stop-color="#ffd48c"/>
+    </linearGradient>
+    <linearGradient id="arch" x2="0" y2="1">
+      <stop stop-color="#20394e"/>
+      <stop offset="1" stop-color="#31596b"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#96d9c9"/>
+      <stop offset=".32" stop-color="#67b3b1"/>
+      <stop offset="1" stop-color="#336b87"/>
+    </linearGradient>
+    <linearGradient id="shadow" x2="0" y2="1">
+      <stop stop-color="#143d58" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#143d58" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="moon" x2="0" y2="1">
+      <stop stop-color="#fff8d9"/>
+      <stop offset="1" stop-color="#dfeecf" stop-opacity=".77"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy="0" r="1">
+      <stop stop-color="#fff3bd" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#b4e8cf" stop-opacity="0"/>
+    </radialGradient>
+    <path id="star" d="M0-13 2.5-3 10 0 2.5 2.5 0 13-2.5 2.5-10 0-2.5-3Z"/>
+  </defs>
+  <path fill="url(#dawn)" d="M0 0H1600V840H0Z"/>
+  <circle cx="1140" cy="351" r="287" fill="url(#sun)"/>
+  <path fill="url(#arch)" d="M786 552 869 395H1600V552H1284A144 144 0 0 0 996 552Z"/>
+  <g transform="translate(1140 395) scale(1.07)" fill="#fff8e5">
+    <path fill="#234659" d="M-19 0-13-25H13L19 0Z"/>
+    <path d="M-19-24V-186Q-19-207 0-234Q19-207 19-186V-24Z"/>
+    <path d="M-18-79-37-47-39-6-18-20ZM18-79 37-47 39-6 18-20Z"/>
+    <path fill="none" stroke="#22485b" stroke-width="1.7" d="M-18-187-10-181H10L18-187M-19-145H19M-19-79H19M0-123V-102M-18-24V-62L-12-68M18-24V-62L12-68"/>
+    <path fill="none" stroke="#df6142" stroke-width="2.6" d="M-5-192H5M-19-149H19M-19-83H19M-7-31H7"/>
+    <circle cy="-163" r="9.5" fill="#214758"/>
+  </g>
+  <g fill="#244758">
+    <text x="138" y="206" font-family="SimSun, 'Noto Serif SC', serif" letter-spacing="19" font-size="37">星辰发射台</text>
+    <text x="130" y="333" font-family="Georgia, 'Times New Roman', serif" letter-spacing="-4" font-size="103">Stellar Launch</text>
+    <g font-family="Arial, sans-serif" font-size="20" letter-spacing="6">
+      <text x="140" y="423">EARTH</text>
+      <text x="651" y="423">MOON</text>
+    </g>
+    <path d="M278 413Q448 351 616 413" fill="none" stroke="#648383" stroke-width="1.7" stroke-dasharray="4 6"/>
+    <circle cx="278" cy="413" r="6.2"/><circle cx="616" cy="413" r="4.5"/>
+    <path d="m426 373 33 9-33 10 7-10Z" fill="#dc6645"/>
+  </g>
+  <path fill="url(#water)" d="M0 552H1600V840H0Z"/>
+  <path fill="url(#shadow)" d="M786 552 869 710H1600V552H1284A144 144 0 0 1 996 552Z"/>
+  <path d="M1001 552A139 139 0 0 0 1279 552Z" fill="url(#glow)"/>
+  <path fill="#fff3be" d="m1018 556 129 3 110-3-141-2Zm42 14 79-3 70 2-77 4Zm36 13 56-2 37 2-56 3Zm6 17 44-2 26 2-51 2Zm23 25 35-2-8 3Z"/>
+  <g opacity=".82">
+    <circle cx="447" cy="695" r="100" fill="url(#moon)"/>
+    <path fill="#d9edcf" d="m264 662 88-3 15 5-46 1Zm252 73 88-3-12 4-61 2Zm-214 25 72-2 22 4-60 1Z"/>
+    <path fill="#6cb0b1" d="m338 659 86 4-11 2-77-1Zm207 72-71 4 53 1 24-2Zm-193 27 107 4-57 1-46-1Z"/>
+  </g>
+  <g fill="#fff7da" opacity=".76">
+    <use xlink:href="#star" transform="translate(688 683) scale(.66)"/>
+    <use xlink:href="#star" transform="translate(211 741) scale(.5)"/>
+    <use xlink:href="#star" transform="translate(895 776) scale(.47)"/>
+    <circle cx="610" cy="776" r="1.9"/><circle cx="286" cy="710" r="1.8"/><circle cx="758" cy="743" r="1.5"/>
+  </g>
+</svg>

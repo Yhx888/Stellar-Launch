@@ -294,6 +294,19 @@ test("两套镜头提供独立缩放与复位入口，进阶遥测按需展开�
   for (const phrase of ["模拟视角","滚轮","拖动","复位"]) expect(guide).toContain(phrase);
 });
 
+test("公开分享使用 HTTPS 游戏入口和同目录的静态封面，预览无需运行脚本", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const meta = (key: string) => html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`))?.[1];
+  expect(meta("og:title")).toContain("星辰发射台");
+  expect(meta("og:description")).toBeTruthy();
+  expect(meta("twitter:card")).toBe("summary_large_image");
+  const page = new URL(meta("og:url")!);
+  expect(page.protocol).toBe("https:");
+  expect(meta("og:image")).toBe(new URL("stellar-launch.jpg", page).href);
+  const cover = readFileSync(new URL("../public/stellar-launch.jpg", import.meta.url));
+  expect(cover.readUInt16BE(0)).toBe(0xffd8);
+});
+
 test("页面声明图标以避免浏览器请求缺失的 favicon.ico", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
