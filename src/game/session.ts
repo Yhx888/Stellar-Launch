@@ -1,7 +1,8 @@
-import type { RocketConfig } from "../simulation/types";
+import type { FlightState, RocketConfig } from "../simulation/types";
 import { dot, magnitude, normalize } from "../simulation/vector";
-import { burnPreviewSeconds } from "../simulation/flight";
+import { burnPreviewSeconds, refreshForces } from "../simulation/flight";
 import { FlightPredictions } from "./prediction";
+import { landingCue } from "./flightCoach";
 import { applyKeyAction, createControlState, isFlightKey, nudgeFlightForKey } from "./controls";
 import { FixedStepSimulator } from "./simulator";
 import { readRecording, RECORD_LIMIT, vehicleId, type FlightRecording } from "./recording";
@@ -9,6 +10,7 @@ import { readRecording, RECORD_LIMIT, vehicleId, type FlightRecording } from "./
 /** 键盘、工具栏和无界面回放共用同一条指令通路。 */
 export class FlightSession {
   private recording?: FlightRecording;
+  failedContact?: FlightState["contact"];
   private recordedFrames = 0;
 
   private readonly predictions: FlightPredictions;
@@ -20,10 +22,15 @@ export class FlightSession {
   // 无界面推进和回放无需生成轨迹。只有呈现端请求时才采集本帧读数。
   frame(preview: boolean) {
     const { state, mission, controls, moonAutopilot, effectiveTimeScale } = this.sim;
+    const prediction = this.predictions.read(state, preview);
+    const transfer = moonAutopilot.transferEstimate(state, prediction.primary, controls.autopilot);
     return {
-      ...this.predictions.read(state, preview),
+      ...prediction,
+      ...(transfer && { transfer }),
+      lunarBrake: controls.autopilot ? undefined : landingCue(state, this.sim.config, prediction.primary),
       phase: mission.phase,
       autopilot: controls.autopilot,
+      throttleDown: controls.throttleDown,
       pilotPhase: moonAutopilot.phase,
       wait: controls.autopilot && moonAutopilot.phase === "WAIT" ? moonAutopilot.waitSeconds(state) : undefined,
       speed: magnitude(state.velocity),
@@ -54,6 +61,12 @@ export class FlightSession {
       if (code.startsWith("Arrow")) sim.setControls(applyKeyAction(sim.controls, code, false));
       return;
     }
+    // 始终先接管，再提交离散动作，防止 64 倍下多算一段推进。
+    const manual = code.startsWith("Arrow") || code === "Space"
+      || ((code === "KeyG" || code === "KeyX") && sim.state.currentStage === 2);
+    if (sim.state.gravityModel === "continuous" && (code === "KeyR" || (manual && !sim.paused && !sim.state.landed))) {
+      sim.takeControl();
+    }
     if (code === "Escape" || code === "Blur") {
       sim.setControls({ ...createControlState(), autopilot: sim.controls.autopilot });
       if (code === "Escape") sim.paused = !sim.paused;
@@ -63,16 +76,20 @@ export class FlightSession {
     else if (code === "KeyR") sim.recover();
     else if (sim.paused || sim.state.landed) return;
     else if (code === "Space") sim.activateStage();
+    else if (code === "KeyG") sim.toggleGear();
+    else if (code === "KeyX") sim.toggleEngine();
     else if (code === "KeyT" && sim.mission.freeFlight && !sim.controls.autopilot) sim.cycleTimeScale();
     else if (code === "KeyA" || code.startsWith("Arrow")) {
       sim.setControls(applyKeyAction(sim.controls, code, true));
       const before = sim.state;
-      sim.state = nudgeFlightForKey(before, code);
+      const next = nudgeFlightForKey(before, code);
+      if (next !== before) sim.state = refreshForces(next, sim.config);
       sim.mission.onThrottleChange(sim.state, before.throttle > 0);
     }
   }
 
   advance(delta: number): "orbit" | "landed" | "recovered" | undefined {
+    this.failedContact = undefined;
     if (!Number.isFinite(delta) || delta <= 0 || this.sim.paused || this.sim.state.landed) return;
     const actions = this.recording?.actions;
     if (actions && actions.length <= RECORD_LIMIT && ++this.recordedFrames <= RECORD_LIMIT) {
@@ -83,6 +100,7 @@ export class FlightSession {
     const unlocked = this.sim.mission.freeFlight;
     this.sim.update(delta);
     if (this.sim.state.crashed) {
+      this.failedContact = this.sim.state.contact;
       this.sim.recover();
       return "recovered";
     }
@@ -93,11 +111,15 @@ export class FlightSession {
 
 export function replayFlight(config: RocketConfig, input: unknown): FixedStepSimulator {
   const tape = readRecording(input, config);
-  const run = new FlightSession(new FixedStepSimulator(config, tape.initial.state.gravityModel));
+  const run = new FlightSession(new FixedStepSimulator(config, tape.initial.state.gravityModel, tape.unversioned));
   run.sim.restore(tape.initial);
   for (const action of tape.actions) {
     if ("code" in action) run.input(action.code, action.pressed);
     else for (let i = 0; i < action.frames; i++) run.advance(action.delta);
   }
-  return run.sim;
+  if (!tape.unversioned) return run.sim;
+  // 旧操作规则只解释已录制的指令。接着驾驶或重新录制时沿用当前的输入和检查点规则。
+  const resumed = new FixedStepSimulator(config);
+  resumed.restore(run.sim.snapshot());
+  return resumed;
 }

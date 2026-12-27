@@ -1,11 +1,11 @@
-import { EARTH, MOON, MOON_SOI_RADIUS, gravityAcceleration, moonPosition, totalGravityAcceleration } from "./physics";
-import type { Motion, Vector2 } from "./types";
+import { EARTH, MOON, MOON_SOI_RADIUS, gravityAcceleration, moonPosition, moonRate, totalGravityAcceleration } from "./physics";
+import type { GravityModel, Motion, Vector2 } from "./types";
 
 export type Body = "earth" | "moon";
 
 /** 月心段在地心坐标中推进，必须加回月心的公转加速度，才能只受月心引力。 */
-export function coastGravity(p: Vector2, time: number, body?: Body): Vector2 {
-  if (!body) return totalGravityAcceleration(p, time);
+export function coastGravity(p: Vector2, time: number, body?: Body, model?: GravityModel): Vector2 {
+  if (model === "continuous" || !body) return totalGravityAcceleration(p, time, model);
   if (body === "earth") return gravityAcceleration(p);
   const m = moonPosition(time);
   const x = m.x - p.x, y = m.y - p.y;
@@ -15,11 +15,12 @@ export function coastGravity(p: Vector2, time: number, body?: Body): Vector2 {
 }
 
 export function relativeMotion(s: Motion, body: Body) {
-  const moon = body === "moon" ? moonPosition(s.elapsed) : undefined;
+  const moon = body === "moon" ? moonPosition(s.elapsed,s.gravityModel) : undefined;
+  const rate = moonRate(s.gravityModel);
   const x = s.position.x - (moon?.x ?? 0);
   const y = s.position.y - (moon?.y ?? 0);
-  const vx = s.velocity.x + (moon?.y ?? 0) * MOON.angularSpeed;
-  const vy = s.velocity.y - (moon?.x ?? 0) * MOON.angularSpeed;
+  const vx = s.velocity.x + (moon?.y ?? 0) * rate;
+  const vy = s.velocity.y - (moon?.x ?? 0) * rate;
   return {
     gap: Math.hypot(x, y) - (moon ? MOON.radius : EARTH.radius),
     radial: x * vx + y * vy,

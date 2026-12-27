@@ -1,162 +1,268 @@
 import * as THREE from "three";
+import { ROCKET_VIEW_HEIGHT } from "./framing";
+import { earthShore, globeArt, moonBasins, moonShore } from "./planetArt";
 
-// 正交球面按同一投影圆裁切。从球心相对坐标取样，镜头靠近或换到地图时地貌不会随屏幕滑动。
-const surface = `
-  uniform float extent;
+// 从天体指向太阳的世界向量。地球发射场在正上方，镜头转向不改变受光面。
+export const SUN_DIRECTION = Object.freeze(new THREE.Vector2(5 / 13, 12 / 13));
+
+// 每一级地景按整周铺开，相邻两级只在远近切换时交叠。经度跨过 ±π 或视野跨档时地形连续。
+export function terrainScales(extent: number, out = new THREE.Vector3()) {
+  const level = Math.max(0, Math.log2(2 * Math.PI / extent));
+  const coarse = 2 ** Math.floor(level);
+  return out.set(coarse, coarse * 2, THREE.MathUtils.smoothstep(level % 1, .15, .85));
+}
+
+const subdivisions = 32;
+const halfProfile = 2 * subdivisions;
+const layers = [.179231, .483127, .716813];
+
+// 每个中点由其在整周内的编号决定。相同地段在不同视距下复用同一个方向和振幅。
+function displacement(id: number) {
+  const a = Math.imul(id ^ (id >>> 16), 0x45d9f3b);
+  const b = Math.imul(a ^ (a >>> 16), 0x45d9f3b) / 2147483648;
+  return .4 * Math.sign(b) + .6 * b;
+}
+
+export class RidgeProfile {
+  readonly knots = new Float32Array((2 * halfProfile + 1) * 3);
+  readonly offset = new THREE.Vector3();
+  depth = 1;
+  private readonly starts = new THREE.Vector3();
+  private extent = 0;
+
+  update(longitude: number, extent: number, scales: THREE.Vector3) {
+    const grid = scales.x * subdivisions;
+    // 视野拉远时山带占画面的比例连续收窄，不让地平线的高度随二分档位跳变。
+    this.depth = extent * (.32 + .8 / (1 + 105 * extent));
+    for (let layer = 0; layer < 3; layer++) {
+      // 整数部分留在双精度侧。着色器只需处理眼前一小段经度，放大后不丢失小数。
+      const x = (longitude / (2 * Math.PI) + layers[layer]!) * grid;
+      const start = Math.floor(x) - halfProfile;
+      this.offset.setComponent(layer, x - start);
+      if (extent === this.extent && start === this.starts.getComponent(layer)) continue;
+      this.starts.setComponent(layer, start);
+      // 天际线使用较短的山脊，下方两层保留大块的缓坡。
+      const first = layer === 0 ? subdivisions / 2 : subdivisions;
+      const gain = .31 * (2 * Math.PI / extent) / (scales.x * first);
+      for (let i = 0; i <= 2 * halfProfile; i++) {
+        let h = .5;
+        // 中点位移随坡长减半。相邻视距只需淡出最宽的一级，淡入最窄的一级。
+        for (let step = first; step >= 2; step /= 2) {
+          const cell = Math.floor((start + i) / step);
+          const count = grid / step;
+          const mid = 1 - Math.abs(2 * ((start + i) / step - cell) - 1);
+          const weight = step === first ? 1 - scales.z : step === 2 ? scales.z : 1;
+          h += gain * step * weight * mid * displacement(count + (cell & (count - 1)));
+        }
+        this.knots[i * 3 + layer] = h;
+      }
+    }
+    this.extent = extent;
+  }
+}
+
+// 近景只传相对当地切点的位移。球心平移留在双精度侧，单精度中保留厘米级高度。
+const horizonSegments = 128;
+const localVertex = `
+  uniform float radius, span, cameraHeight, terrainExtent;
+  uniform vec3 axis;
+  varying vec2 p, site;
+  void projectLocal(vec2 q) {
+    site=q;
+    vec2 east=vec2(axis.y,-axis.x);
+    p=axis.xy*(1.+q.y)+east*q.x;
+    vec2 offset=radius*(axis.xy*(q.y-cameraHeight)+east*q.x);
+    gl_Position=projectionMatrix*vec4(mat2(modelViewMatrix)*offset,modelViewMatrix[3].z,1.);
+  }
+`;
+
+const surface = (lunar: boolean) => `
+  ${globeArt}
+  uniform float extent, terrainExtent;
+  uniform bool localArc;
   uniform float opacity;
-  varying vec2 p;
+  uniform vec3 scales, axis, ridgeOffset;
+  uniform vec3 knots[${2 * halfProfile + 1}];
+  uniform float relief, localInk, ridgeDepth;
+  uniform vec2 sunDirection;
+  const vec3 shadowInk=${lunar ? "vec3(200.,85.,63.)" : "vec3(18.,57.,80.)"}/255.;
+  varying vec2 p, site;
+  uniform vec2 contact;
   float hash(vec2 q) {
     vec3 t = fract(q.xyx * vec3(.1031,.1030,.0973));
     t += dot(t,t.yzx + 33.33);
     return fract((t.x + t.y)*t.z);
   }
-  // 三角形网格上插值，让山脊保留切面的边界。
-  float field(vec2 q){
-    q.x += q.y*.47;
-    vec2 i=floor(q), f=fract(q);
-    float a=hash(i), b=hash(i+vec2(1,0)), c=hash(i+vec2(0,1)), d=hash(i+1.);
-    return a*(1.-max(f.x,f.y))+d*min(f.x,f.y)+b*max(f.x-f.y,0.)+c*max(f.y-f.x,0.);
+  vec3 terrain(float angle) {
+    vec3 pos=clamp(ridgeOffset+angle*scales.x*(${subdivisions}./6.28318530718),0.,${2 * halfProfile - .001});
+    ivec3 i=ivec3(pos);
+    return mix(vec3(knots[i.x].x,knots[i.y].y,knots[i.z].z),
+               vec3(knots[i.x+1].x,knots[i.y+1].y,knots[i.z+1].z),fract(pos));
   }
-  float band(float lo,float hi,float v){
-    float aa=min(.07,fwidth(v)*.72);
-    return smoothstep(lo-aa,hi+aa,v);
+  float ridgeInk(float depth,float h,vec2 cut,float slope) {
+    return mix(paperInk(depth-slope*h),paperInk(depth-slope*cut.x-cut.y),.32);
   }
-  #ifdef LUNAR
-  uniform vec2 lander;
-  float pit(vec2 q) {
-    vec2 cell=floor(q);
-    float seed=hash(cell);
-    vec2 uv=(fract(q)-.33-.34*vec2(hash(cell+9.),hash(cell-7.)))/(.097+seed*.17);
-    // 八面坑壁随岩层错开，背光内坡与向光外脊分开着色。
-    vec2 a=abs(uv+vec2(.32*seed-.16,.09)*uv.yx);
-    float r=max(max(a.x,a.y),.71*(a.x+a.y));
-    float slope=clamp((uv.y-uv.x)*.78,-1.,1.);
-    float ridge=band(.80,.87,r)-band(.94,1.03,r);
-    float wall=band(.48,.55,r)-band(.78,.84,r);
-    float floorShade=1.-band(.49,.56,r);
-    return (.32+.68*seed)*(ridge*(.16+.54*slope)-wall*(.48+.61*slope)-floorShade*(.38+.20*slope));
-  }
-  #endif
+  ${lunar ? moonShore : earthShore}
   void main(){
-    float depth=max(0.,1.-length(p));
-    float z=sqrt(max(0.,1.-dot(p,p)));
-    vec3 normal=vec3(p,z);
-    float sun=dot(normal,vec3(-.64,.68,.36));
-    float day=smoothstep(-.38,.77,sun);
-    float atEdge=1.-smoothstep(0.,.083,depth);
-    float nearView=1.-smoothstep(.05,.38,extent);
-    float pixel=fwidth(p.x);
-    vec3 color;
+    float local=localInk;
+    float depth;
+    if(localArc) {
+      float up=1.+site.y;
+      depth=-site.y-site.x*site.x/(up+length(vec2(site.x,up)));
+    } else depth=1.-length(p);
+    vec3 color=vec3(0.);
+    if(local<1.) {
+      // 同一个圆沿光向错开一小段，只给背光一侧露出的窄边上墨。
+      float shade=paperInk(length(p-.093*sunDirection)-1.);
+      color=mix(${lunar ? "moonGlobe" : "earthGlobe"}(p),shadowInk,.15*shade);
+      #ifndef LUNAR
+        // 低轨只余一层透亮的大气边缘。云带的经度和宽度固定，镜头转过半圈也不改变光向。
+        if(depth<.042 && extent<.42) {
+          float sun=smoothstep(-.82,.72,dot(p,sunDirection));
+          float rim=1.-smoothstep(.0,.011,depth);
+          vec3 mist=mix(vec3(62.,161.,184.),vec3(185.,239.,216.),sun)/255.;
+          color=mix(color,mist,.84*rim);
+          float lon=atan(p.x,p.y)*48./6.28318530718;
+          float seed=hash(vec2(floor(lon),13.));
+          float u=fract(lon)-.5;
+          float v=depth-(.006+.016*seed)+.003*u;
+          float plume=.00096-.0031*abs(u)-abs(v);
+          float wisp=.00035-.0024*abs(u-.17)-abs(v-.0017);
+          float cloud=paperInk(max(plume,wisp))*smoothstep(.03,.38,seed);
+          color=mix(color,paperWhite/255.,cloud*(.22+.48*sun)*(1.-smoothstep(.13,.42,extent)));
+        }
+      #endif
+    }
+    if(local>0.){
+      // 天体内外都按同一有符号纵深取样，转到当地水平时仍然咬合。
+      float side=site.x/terrainExtent;
+      float angle=atan(site.x,1.+site.y);
+      vec3 h=terrain(angle);
+      float y=depth/ridgeDepth;
+      float gap=${lunar ? "max(.095,1.4*footprint*extent/terrainExtent)" : ".095"};
+      float rise=relief*mix(axis.z,1.,smoothstep(0.,.34,(abs(side)-gap)*(side<0.?1.18:.82)));
+      // 近景把光向投到当地切线与径向，沿同一条山脊取第二个样点。
+      float facing=dot(p,sunDirection);
+      float tangent=dot(vec2(p.y,-p.x),sunDirection);
+      vec2 cut=vec2(terrain(angle+.011*tangent*terrainExtent).y,.011*facing);
+      vec3 ground=shore(y,h,rise,cut)/255.;
+      ground=mix(ground,shadowInk,.13*(1.-smoothstep(-.88,.02,facing)));
+      #ifdef RIDGE
+        float skyline=rise*(.111-.093*h.x);
+        // 最后一个像素按山高淡出，避免停画时还留半条抗锯齿边。
+        float alpha=paperInk(y+skyline)*smoothstep(0.,max(.000001,fwidth(y)),skyline);
+        gl_FragColor=vec4(ground,alpha*opacity*smoothstep(.6,1.,opacity));
+        return;
+      #else
+        color=mix(color,ground,local);
+      #endif
+    }
     #ifdef LUNAR
-      vec2 q=p*3.3+vec2(.5,.3)*z;
-      float basalt=field(q)+field(q*3.1)*.35+field(q*9.2)*.12;
-      color=mix(vec3(.47,.46,.61),vec3(.84,.744,.68),day);
-      color+=.063*band(.60,.61,basalt)+.041*band(.78,.79,basalt);
-      color+=.16*pit(q*1.64)+.21*pit(q*3.86);
-      if(nearView>0.){
-        vec2 rock=p*238.+vec2(2.,4.)*z;
-        float terrain=field(rock)*.7+field(rock*3.55)*.3;
-        color+=nearView*(.22*(terrain-.54)+.145*pit(rock*1.56));
+      if(contact.y<.008 && footprint>0.){
+        vec2 mark=vec2(site.x/extent-contact.x,depth*14./extent)/footprint;
+        float shade=paperInk(1.-length(mark))*(1.-smoothstep(0.,.008,contact.y));
+        color=mix(color,shadowInk,.38*shade);
       }
-      // 只绘制当前分辨率能辨认的月坑，贴近月面时用地表坐标消除球沿拉伸。
-      float close=1.-smoothstep(.006,.046,extent);
-      if(close>0.){
-        vec2 regolith=p*4460.;
-        float strata=field(regolith)+.36*field(regolith*2.8)+.2*field(regolith*11.);
-        vec3 stone=mix(vec3(.43,.43,.57),vec3(.76,.666,.635),day);
-        stone+=vec3(.081,.079,.061)*band(.65,.665,strata)+.058*band(.86,.87,strata)+.068*(strata-.75);
-        stone+=.23*pit(regolith*1.82);
-        float sampleSize=pixel*4460.;
-        stone+=.17*pit(regolith*6.4)*(1.-smoothstep(.05,.19,sampleSize*6.4));
-        float fine=1.-smoothstep(.05,.19,sampleSize*20.);
-        if(fine>0.){
-          float rock=field(regolith*37.);
-          stone+=fine*(.095*pit(regolith*20.)+.06*band(.82,.85,rock)-.065*(1.-band(.11,.14,rock)));
-        }
-        // 使用飞船的真实月心方向。地图与高空时不画贴地阴影。
-        float height=max(0.,length(lander)-1.)/extent;
-        if(height<.08){
-          vec2 n=normalize(lander);
-          vec2 offset=(p-n)/extent;
-          vec2 local=vec2(dot(offset,vec2(n.y,-n.x)),dot(offset,n));
-          float foot=length((local+vec2(.004,.003))*vec2(42.,105.));
-          float contact=(1.-smoothstep(.22,1.,foot))*(1.-smoothstep(0.,.08,height));
-          stone=mix(stone,vec3(.22,.19,.32),.76*contact);
-        }
-        color=mix(color,stone,close);
-      }
-      color=mix(color,vec3(.29,.31,.48),.49*(1.-smoothstep(-.55,-.08,sun)));
-      color+=vec3(.085,.089,.094)*atEdge*(1.-close);
-    #else
-      vec2 q=p*3.04+vec2(.22,-.31)*z;
-      float land=field(q)+.4*field(q*2.9)+.16*field(q*8.8)+.074*field(q*21.);
-      float reef=band(.81,.818,land);
-      float coast=band(.861,.868,land);
-      color=mix(vec3(.088,.34,.53),vec3(.16,.68,.71),day*.68+land*.25);
-      color=mix(color,vec3(.28,.78,.74),reef*.76);
-      vec3 island=mix(vec3(.38,.7,.54),vec3(.78,.806,.57),band(.95,.965,land));
-      island+=.06*band(1.06,1.09,land);
-      color=mix(color,island,coast);
-      vec2 wind=vec2(p.x+sin(p.y*6.+z)*.22,p.y*2.7+p.x*.36+z*.35);
-      float cloud=field(wind*4.)+.43*field(wind*9.)+.15*field(wind*19.);
-      // 云底投影与夜岸灯群共用地形取样，缩到全图时灯群先隐去。
-      float cloudBase=band(.87,.93,cloud)-band(.93,.95,cloud);
-      color*=1.-.13*cloudBase;
-      color=mix(color,vec3(.94,.96,.85),.63*band(.93,.95,cloud)+.25*band(1.07,1.08,cloud));
-      if(nearView>0.){
-        vec2 local=p*68.+vec2(.6,2.2)*z;
-        float ridges=field(local)+field(local*3.6)*.4;
-        vec3 coastal=mix(vec3(.08,.44,.62),vec3(.26,.72,.74),ridges);
-        coastal+=.078*band(.64,.66,ridges)+.062*band(.89,.91,ridges);
-        vec2 shelf=vec2(p.x+p.y*.38,depth*3.1+p.x*.17);
-        float fog=field(shelf*78.)+.34*field(shelf*238.);
-        coastal=mix(coastal,vec3(.83,.94,.88),.57*band(.85,.88,fog));
-        // 云层按最窄方向的每像素采样跨度淡出，防止地图缩远后出现跳动的白点。
-        float span=pixel*3.1;
-        float detail=1.-smoothstep(.038,.20,span*640.);
-        if(detail>0.){
-          vec2 low=shelf*640.;
-          float vapor=field(low)+.44*field(low*3.)+.18*field(low*7.);
-          vec2 high=shelf*3390.;
-          float mist=field(high)+.37*field(high*3.8);
-          float close=1.-smoothstep(.04,.24,span*3390.);
-          float clouds=mix(band(.86,.91,vapor),band(.82,.86,mist),close);
-          coastal=mix(coastal,vec3(.93,.96,.86),clouds*.58*detail);
-          coastal+=.052*band(.995,1.005,vapor)*detail;
-        }
-        color=mix(color,coastal,nearView);
-      }
-      color=mix(color*vec3(.4,.63,.81)+vec3(.01,.03,.13),color,smoothstep(-.53,.22,sun));
-      float night=(1.-smoothstep(-.46,-.12,sun))*(1.-nearView)*(1.-smoothstep(.009,.021,pixel));
-      if(night>0.){
-        float towns=band(.77,.84,field(p*125.))*(coast-band(.93,.95,land));
-        color+=vec3(.69,.43,.13)*towns*night*(1.-band(.86,.91,cloud));
-      }
-      float rim=1.-smoothstep(0.,min(.033,.09*extent),depth);
-      color=mix(color,vec3(.43,.83,.87),atEdge*(.42-.34*nearView));
-      color=mix(color,vec3(.93,1.,.87),rim*rim*.75);
     #endif
     gl_FragColor=vec4(color,opacity);
   }
 `;
 
-export function planet(radius: number, lunar: boolean) {
+export function planet(
+  radius: number, lunar: boolean, mapMode = () => false, magnification = () => 1, contactRadius = () => 64
+) {
+  const relief = { value: 0 }, localInk = { value: 0 }, span = { value: 0 };
+  const axis = { value: new THREE.Vector3(0, 1, 0) };
+  const extent = { value: 1 };
+  const terrainExtent = { value: 1 }, cameraHeight = { value: 0 }, localArc = { value: false };
+  const lander = { value: new THREE.Vector2(2, 2) }, contact = { value: new THREE.Vector2(0, 1) };
+  const footprint = { value: 0 };
+  const size = new THREE.Vector2();
+  const scales = { value: terrainScales(extent.value) };
+  const profile = new RidgeProfile();
+  const ridgeDepth = { value: 1 };
   const material = new THREE.ShaderMaterial({
     defines: lunar ? { LUNAR: 1 } : {},
     uniforms: {
-      radius: { value: radius }, extent: { value: 1 }, opacity: { value: 1 },
-      lander: { value: new THREE.Vector2(2, 2) }
+      radius: { value: radius }, extent, scales, opacity: { value: 1 },
+      knots: { value: profile.knots }, ridgeOffset: { value: profile.offset }, ridgeDepth,
+      footprint, axis, span, relief, localInk, basins: { value: moonBasins },
+      sunDirection: { value: SUN_DIRECTION }, lander, contact, terrainExtent, cameraHeight, localArc
     },
     vertexShader: `
-      uniform float radius;
-      varying vec2 p;
+      ${localVertex}
+      attribute vec2 horizon;
+      uniform bool localArc;
       void main(){
-        p=position.xy/radius;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        if(localArc) {
+          vec2 q=horizon*span;
+          q.y-=q.x*q.x/(1.+sqrt(1.-q.x*q.x));
+          projectLocal(q);
+        } else {
+          p=position.xy/radius;
+          site=vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis.xy)-1.);
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }
       }`,
-    fragmentShader: surface, transparent: !lunar
+    fragmentShader: surface(lunar), transparent: !lunar
   });
   const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, lunar ? 4096 : 8192), material);
+  // 复用圆盘的三角扇索引。弧两端和扇心各留两倍半对角线，转动镜头也能铺满地面。
+  const horizon = new THREE.BufferAttribute(new Float32Array(disc.geometry.getAttribute("position").count * 2), 2);
+  horizon.setXY(0, 0, -2);
+  for (let i = 0; i <= horizonSegments; i++) horizon.setXY(i + 1, 2 - 4*i/horizonSegments, 0);
+  disc.geometry.setAttribute("horizon", horizon);
+  // 两个三角形沿可见地平线铺开，窄片内沿多留一点弧高。真圆盘仍独自承担深度遮挡。
+  const ridge = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    defines: { ...material.defines, RIDGE: 1 },
+    uniforms: material.uniforms, transparent: true, depthWrite: false,
+    vertexShader: `
+      ${localVertex}
+      void main(){
+        float h=mix(-span*span-.005*terrainExtent,.17*terrainExtent,uv.y);
+        projectLocal(vec2(position.x*2.*span,h));
+      }`,
+    fragmentShader: material.fragmentShader
+  }));
+  ridge.name = "远山";
+  ridge.frustumCulled = false;
+  ridge.position.z = -4;
+  ridge.renderOrder = -3.75;
+  disc.add(ridge);
+  disc.onBeforeRender = ridge.onBeforeRender = (renderer, _scene, camera) => {
+    const map = mapMode();
+    // 近景放大的是同一段山脊，不能因改变视野而把山丘按比例压低。
+    terrainExtent.value = map ? extent.value : Math.max(extent.value, ROCKET_VIEW_HEIGHT/radius);
+    terrainScales(terrainExtent.value, scales.value);
+    footprint.value = !map && lunar && extent.value < .05 ? contactRadius() * magnification() / renderer.getSize(size).y : 0;
+    const x = camera.position.x - disc.position.x, y = camera.position.y - disc.position.y;
+    const distance = Math.hypot(x, y);
+    span.value = camera instanceof THREE.OrthographicCamera ? Math.hypot(camera.right, camera.top) / radius : 0;
+    const above = cameraHeight.value = (distance - radius) / radius;
+    // 地图放大到着陆点时也要保留局部弧度。地图没有地形浮雕，预报端点对应光滑球面。
+    const near = distance > 0 && span.value > 0 && above < span.value + (map ? 0 : .17 * terrainExtent.value);
+    localArc.value = near && span.value < .05 && above >= -span.value;
+    disc.geometry.setDrawRange(0, localArc.value ? horizonSegments * 3 : disc.geometry.index!.count);
+    // 轨道上放大只拉近地表，不能把已经远去的近景山脊重新带回视野。
+    const scale = lunar ? extent.value : Math.max(extent.value, 3*above);
+    localInk.value = map ? 0 : 1 - THREE.MathUtils.smoothstep(scale, lunar ? .112 : .018, lunar ? .58 : .067);
+    relief.value = !map && near ? 1 - THREE.MathUtils.smoothstep(scale, .019, lunar ? .121 : .064) : 0;
+    if (near) {
+      const nx = x / distance, ny = y / distance;
+      let gap = above / extent.value;
+      if (lunar) {
+        const point = lander.value, r = point.length();
+        contact.value.set((point.x * ny - point.y * nx) / (r * extent.value), Math.max(0, (r - 1) / extent.value));
+        gap = Math.min(gap, contact.value.y);
+      }
+      axis.value.set(nx, ny, THREE.MathUtils.smoothstep(gap, .156, .236));
+      if (localInk.value > 0) {
+        profile.update(Math.atan2(x, y), terrainExtent.value, scales.value);
+        ridgeDepth.value = profile.depth;
+      }
+    }
+    ridge.geometry.setDrawRange(0, relief.value > 0 && material.uniforms.opacity!.value > .6 ? 6 : 0);
+  };
   disc.renderOrder = -5;
   return disc;
 }

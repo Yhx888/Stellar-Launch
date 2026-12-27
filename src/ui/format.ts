@@ -1,3 +1,4 @@
+import { MOON_LANDING_SPEED_LIMIT } from "../simulation/flight";
 import type { FlightPhase } from "../simulation/types";
 import type { LunarApproach, PathEnd } from "../simulation/transfer";
 
@@ -12,14 +13,42 @@ const PHASE_NAMES: Record<FlightPhase, string> = {
   FREE_FLIGHT: "自由飞行"
 };
 
-export function phaseName(phase: FlightPhase, apoapsis?: number): string {
+export function phaseName(phase: FlightPhase, apoapsis?: number, currentStage?: number): string {
   if (apoapsis === Infinity) return "地心逃逸";
+  if (phase === "STAGE_1" && currentStage === 2) return "二级分离";
   return PHASE_NAMES[phase];
 }
 
 export function formatAltitude(value: number): string {
   if (!Number.isFinite(value)) return "--";
   return value >= 10_000 ? `${(value / 1_000).toFixed(1)} km` : `${Math.max(0, Math.round(value))} m`;
+}
+
+export function missionTime(elapsed: number): string {
+  const seconds = Math.floor(elapsed);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+}
+
+export function lunarAltitude(height: number, fixed = false): string {
+  if (height >= 100 || !Number.isFinite(height)) return formatAltitude(height);
+  if (height > 0 && height < .005) return "<0.01 m";
+  const value = Math.max(0, height).toFixed(2);
+  return (fixed ? value : Number(value)) + " m";
+}
+
+export function lunarSpeed(speed: number): string {
+  if (speed >= 100 || !Number.isFinite(speed)) return formatSpeed(speed);
+  if (speed > 0 && speed < .005) return "<0.01 m/s";
+  const rounded = speed.toFixed(2);
+  // 超限几毫米每秒也会撞月。近地读数不能把超限显示成刚好达标。
+  if (speed > MOON_LANDING_SPEED_LIMIT && Number(rounded) === MOON_LANDING_SPEED_LIMIT) return ">" + rounded + " m/s";
+  return Number(rounded) + " m/s";
+}
+
+export function approachSpeed(value: number): string {
+  if (Math.abs(value) >= 100) return formatSignedSpeed(value);
+  return `${(Math.abs(value) < .005 ? 0 : value).toFixed(2)} m/s`;
 }
 
 export function formatApsis(value: number): string {

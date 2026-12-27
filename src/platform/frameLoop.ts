@@ -12,6 +12,7 @@ export class FrameLoop {
   constructor(private readonly scheduler: Scheduler, private readonly draw: (delta: number) => boolean) {}
 
   get blocked() { return this.disposed || this.reasons.size > 0; }
+  get stepping() { return this.manual; }
 
   private cancel(): void {
     if (this.handle !== undefined) this.scheduler.cancelAnimationFrame(this.handle);
@@ -31,6 +32,11 @@ export class FrameLoop {
     if (this.blocked || this.handle !== undefined) return;
     if (this.manual) this.draw(0);
     else this.handle = this.scheduler.requestAnimationFrame(this.frame);
+  }
+
+  // 暂停菜单可能在下一次绘制前已经关闭。保留待绘帧，只清除进入菜单前的时间基准。
+  resetTime(): void {
+    this.previous = undefined;
   }
 
   suspend(reason: StopReason, active: boolean): void {

@@ -1,77 +1,123 @@
-# Stellar Launch · 星辰发射台
+<p align="center">
+  <a href="https://yhx888.github.io/Stellar-Launch/"><img src="public/stellar-launch.jpg" width="100%" alt="Stellar Launch · 星辰发射台 — Fly from Earth to the Moon"></a>
+</p>
 
-Fly a three-stage rocket from a coastal launch pad into Earth orbit. Steer through a gravity turn, separate the stages, and raise periapsis. Once in orbit, catch a transfer window and make a soft landing on the Moon.
+<p align="center">
+  <strong><a href="https://yhx888.github.io/Stellar-Launch/">▶ Play in your browser · 在线试玩</a></strong>
+  &nbsp; &nbsp; · &nbsp; &nbsp; <a href="#first-flight">First flight</a>
+  &nbsp; &nbsp; · &nbsp; &nbsp; <a href="#controls">Controls</a>
+  &nbsp; &nbsp; · &nbsp; &nbsp; <a href="#run-locally">Run locally</a>
+  &nbsp; &nbsp; · &nbsp; &nbsp; <a href="#contribute">Contribute</a>
+</p>
 
-A playable desktop browser game built with TypeScript, Three.js and Vite. The current interface is in Simplified Chinese. The controls and contribution guide below are in English.
+<p align="center"><em>At liftoff, the sea reflects the Moon. At touchdown, it reflects Earth.</em></p>
 
-![The three-stage vehicle at sunrise above the coastal launch complex](screenshots/2026-12-22/refined/1440-gate.jpg)
+**Stellar Launch** is a 2D rocket simulator for desktop browsers. Lift off from a coastal arch, steer a three-stage rocket into orbit and time your burn to meet the Moon. Fly the whole mission by hand or let autopilot take you from the pad to a soft landing in about five minutes.
 
-| Third-stage ignition | Earth orbit | Lunar touchdown |
-| --- | --- | --- |
-| ![Rocket view during injection](screenshots/2026-12-22/refined/1440-stage3.jpg) | ![Full orbit with apsis markers](screenshots/2026-12-22/refined/1440-orbit.jpg) | ![Vehicle resting on the lunar surface](screenshots/2026-12-22/refined/1440-realtime.jpg) |
+| 01 &nbsp; Separate | 02 &nbsp; Transfer | 03 &nbsp; Touch down |
+| :---: | :---: | :---: |
+| ![The second stage ignites as the booster falls away](screenshots/2026-12-27/1440-flight-engine2.jpg) | ![The coast forecast reaches the Moon’s future position](screenshots/2026-12-27/1440-flight-cruise.jpg) | ![A manual landing beside the lunar arch](screenshots/2026-12-27/1440-flight-manual-landed.jpg) |
 
-## Where help is needed
+## First flight
 
-**Flight accuracy and control come first.** Pick an [open issue](https://github.com/Yhx888/star-launch-web/issues), comment with the scenario you want to cover, and check for work already in progress. Each issue lists the relevant code and acceptance criteria. A useful first contribution is a [frame-time report from your machine](https://github.com/Yhx888/star-launch-web/issues/4).
+[Open the launch pad](https://yhx888.github.io/Stellar-Launch/) in a desktop browser with WebGL 2. The game uses a mouse or keyboard and saves progress in your browser. No account or installation is required. The interface is in Simplified Chinese.
 
-| Priority | Task | Evidence to share |
-| --- | --- | --- |
-| P0 | [#1 · Grazing lunar encounters](https://github.com/Yhx888/star-launch-web/issues/1) | A reproducible hit/miss pair and errors against 120 Hz flight |
-| P0 | [#2 · Trajectory continuity in both cameras](https://github.com/Yhx888/star-launch-web/issues/2) | Input sequence, frame-by-frame measurements and matching camera views |
-| P1 | [#3 · Manual orbit guidance](https://github.com/Yhx888/star-launch-web/issues/3) | A first-time pilot can tell when to coast, burn and cut thrust |
-| P1 | [#4 · Frame pacing on more devices](https://github.com/Yhx888/star-launch-web/issues/4) | A complete flight report with hardware details and raw timing peaks |
-| P1 | [#5 · Repeatable browser flight audit](https://github.com/Yhx888/star-launch-web/issues/5) | A procedure another contributor can run from a clean checkout |
-| P2 | [#6 · Visual continuity](https://github.com/Yhx888/star-launch-web/issues/6) | Matched before/after frames and a motion check for one transition |
+1. Choose **进入发射台** (enter launch pad), then **开始驾驶** (start flying).
+2. Press <kbd>A</kbd> to fly with autopilot or <kbd>Space</kbd> to ignite at full thrust. The lit controls show what to do next.
+3. Press <kbd>M</kbd> to see the route. The hollow circle marks where the Moon will be at the predicted encounter. Press <kbd>M</kbd> again for the landing.
+
+**Want to practise first?** Choose **飞行课堂** on the title screen. Eight short lessons use the same flight simulation. Pause, replay or jump straight to **去发射台** to try it yourself. The lessons leave your progress untouched.
+
+## Flight guide
+
+A small burn can turn a flyby into a landing. While the engine is firing, select **+ 推力预估** to compare the two forecasts.
+
+| Read the flight path | Plan the landing |
+| :---: | :---: |
+| ![Two possible paths at an altitude of 16 km](screenshots/2026-12-27/1280-flight-16km-map-burn.jpg) | ![Manual landing with a predicted contact speed of 6.03 m/s](screenshots/2026-12-27/1280-flight-manual-safe.jpg) |
+| The pale line shows where you would coast with the engine off. Orange adds a few more seconds of thrust. | At 6.46 m above the Moon, the ship is moving at 3.73 m/s. Cut thrust here and it will touch down at **6.03 m/s**. |
+
+<details>
+<summary><strong>Fly the whole mission by hand</strong></summary>
+
+1. **Turn.** Lift off vertically. Follow the right-turn cues at **2 km** and **18 km**. Release as soon as the cue clears. The rocket keeps turning briefly.
+2. **Separate.** At **35 km** and **105 km**, press Space once to drop a stage. Wait for the ignition cue before pressing it again. Some climbs need a coast first.
+3. **Enter orbit.** Raise periapsis (近地点) to **100 km** or higher with eccentricity below **0.12**. Cut thrust to save a stable checkpoint.
+4. **Leave Earth.** Check the transfer window on the map, return to 1× and align with the target pitch. Press X to ignite. Cut thrust when the coast path first predicts lunar contact, even if the estimated speed change has yet to reach zero.
+5. **Brake.** Allow time to rotate. The indicated braking height assumes full thrust at the target angle. Reduce both descent and sideways drift. Check the predicted contact speed before shutting down. Gravity can still accelerate you during the last few metres.
+
+The landing limit is **18 m/s** relative to the Moon. A faster impact restores your latest checkpoint. After a successful landing, press R to try another approach from orbit.
+
+</details>
+
+## Controls
+
+The bottom console mirrors the arrow keys. Hold a button with the mouse or use the keyboard. **Manual input takes the controls back at 1×**, even during accelerated flight.
+
+| Input | Action |
+| :--- | :--- |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Raise or lower the throttle |
+| <kbd>←</kbd> <kbd>→</kbd> | Rotate counterclockwise or clockwise |
+| <kbd>Space</kbd> | Ignite an unlit stage or separate the first or second stage |
+| <kbd>X</kbd> | Ignite, shut down or restart the third-stage engine |
+| <kbd>G</kbd> | Extend or retract the landing legs. They deploy automatically below 3.2 km unless you override them |
+| <kbd>A</kbd> | Toggle autopilot |
+| <kbd>M</kbd> | Switch between the rocket and the trajectory map |
+| <kbd>B</kbd> / <kbd>F</kbd> | Frame the nearest body in rocket view / reset the current camera |
+| Scroll or <kbd>+</kbd> <kbd>−</kbd> | Zoom either view. On the map, drag to pan and double-click to refit the trajectory |
+| <kbd>T</kbd> | Cycle through 1×, 2×, 4×, 16× and 64× in manual free flight |
+| <kbd>Esc</kbd> / <kbd>R</kbd> | Pause or resume / restore the last safe checkpoint |
+
+## How it flies
+
+- **Gravity.** Earth and the Moon pull on the rocket throughout the flight. The simulation updates thrust, transonic drag, rotation and separation at **120 Hz**. Propellant is unlimited and the Moon orbits **20,000 km** from Earth's centre.
+- **Scale.** The rocket camera spans **320 m** vertically by default. The ship, terrain and trajectory share one scale. Zoom out far enough and four small corners mark the ship’s position.
+- **Prediction.** The gold line in rocket view traces the path already flown. The forecast starts from your current position and velocity. At touchdown, the instruments preserve the last descent speed, sideways drift and tilt.
+
+[Compare the cameras at the same instant](VISUAL_PLAN.md) · [Explore the physics tests](tests/continuous-forecast.test.ts) · [Read the gameplay comparison](SFS_COMPARISON.md)
 
 ## Run locally
 
-Use a desktop browser with WebGL 2 and a keyboard. The published build was checked with Node.js 24 and npm 11.
+Use Node.js 24 and npm 11 to match the tested build.
 
 ```sh
-git clone https://github.com/Yhx888/star-launch-web.git
-cd star-launch-web
+git clone https://github.com/Yhx888/Stellar-Launch.git
+cd Stellar-Launch
 npm ci
-npm run verify
 npm run dev
 ```
 
-Open the URL printed by Vite, normally [127.0.0.1:5173](http://127.0.0.1:5173/). Choose **进入发射台** (enter launch pad), then **返回驾驶** (return to flight) in the flight guide.
+Open the local URL printed by Vite. Run `npm run verify` to test, type-check and build the game, then `npm run preview` to serve the production build. The contents of `dist/` can be hosted under a subdirectory.
 
-**First flight** — Press **A** on the pad to see the entire assisted mission in under five minutes. Switch to the map with **M** during the transfer window. Switch back for descent. After touchdown, press **R** to return to the stable orbit checkpoint.
+## Contribute
 
-**Manual flight** — Press **Space** for full thrust. Begin pitching right above 2 km. At roughly 35 km and 105 km, press Space once to separate and again to light the next stage. Aim for a periapsis of at least 100 km and eccentricity below 0.12. Reduce throttle to zero once stable.
+A useful first contribution is a [frame-time report from your machine](https://github.com/Yhx888/Stellar-Launch/issues/4). For other changes, pick an [open issue](https://github.com/Yhx888/Stellar-Launch/issues) and share the flight scenario you plan to test.
 
-| Input | Action |
-| --- | --- |
-| ↑ / ↓ | Increase / decrease throttle |
-| ← / → | Rotate counterclockwise / clockwise |
-| Space | Ignite the current stage or separate a lit stage |
-| A | Toggle autopilot. Any arrow key immediately returns control to the pilot |
-| M | Switch between rocket view and map |
-| + 推力预估 | Click while thrusting to compare the coast path with a short continued burn |
-| Esc / R | Pause or resume / restore the last safe checkpoint |
-| T | Cycle 1×, 2×, 4×, 16× and 64× in manual free flight |
+<details>
+<summary><strong>Open flight tests and visual reviews</strong></summary>
 
-## What we want the game to feel like
+| Priority | Task | Evidence to share |
+| --- | --- | --- |
+| P0 | [#1 · Grazing lunar encounters](https://github.com/Yhx888/Stellar-Launch/issues/1) | A reproducible hit/miss pair and errors against 120 Hz flight |
+| P0 | [#2 · Trajectory continuity in both cameras](https://github.com/Yhx888/Stellar-Launch/issues/2) | Input sequence, frame-by-frame measurements and matching camera views |
+| P1 | [#3 · Manual orbit guidance](https://github.com/Yhx888/Stellar-Launch/issues/3) | A first-time pilot can tell when to coast, burn and cut thrust |
+| P1 | [#4 · Frame pacing on more devices](https://github.com/Yhx888/Stellar-Launch/issues/4) | A complete flight report with hardware details and raw timing peaks |
+| P1 | [#5 · Repeatable browser flight audit](https://github.com/Yhx888/Stellar-Launch/issues/5) | A procedure another contributor can run from a clean checkout |
+| P2 | [#6 · Visual continuity](https://github.com/Yhx888/Stellar-Launch/issues/6) | Matched before/after frames and a motion check for one transition |
 
-- **Predictable flight.** Take inspiration from the readable orbital planning in *Spaceflight Simulator*. A pilot should see how a small input changes the projected path and be able to fly it. Use SI units, a fixed 1/120 s step and one shared flight state. The 3× launch pace changes the number of steps.
-- **Honest trajectories.** In unpowered vacuum flight around one body, the path is a conic relative to that body. At a moving lunar boundary, preserve Earth-frame position and velocity. Thrust, atmospheric drag and changes of reference body can produce a more complex path. Keep every true contact point and never force a transfer into a closed ellipse.
-- **Two consistent cameras.** Keep the rocket centered at 112 CSS pixels from nose to nozzle in every stage. Local view may crop a long arc. The map fits the full forecast. Both use the same prediction. Enabling the burn estimate must leave the primary line unchanged.
-- **Clear guidance.** A new player should be able to launch, stage and reach orbit using the in-game prompts alone. Manual control is the default. Show the next action and update it as soon as the player takes over.
-- **Original art in motion.** Use *Monument Valley* as a reference for composition, depth and restraint. Aim for a frame worth keeping during a turn, a pause or a landing. Protect the silhouette, telemetry and path contrast. Use original environments, models and artwork.
+</details>
 
-The first release focuses on one fixed three-stage vehicle with unlimited propellant, Earth and one moving Moon. The lunar orbital radius is compressed to 20,000 km for play. Vehicle assembly, extra planets, multiplayer, audio, native clients and touch controls are outside this release.
-
-## Working on the code
+<details>
+<summary><strong>Code map and pull request checklist</strong></summary>
 
 | Area | Start here |
 | --- | --- |
-| Forces, integration, surface contact and orbital prediction | [Simulation](src/simulation/) · [Boundary tests](tests/patched-flight.test.ts) |
+| Forces, integration, surface contact and orbital prediction | [Simulation](src/simulation/) · [Continuous gravity tests](tests/continuous-gravity.test.ts) · [Forecast checks](tests/continuous-forecast.test.ts) |
 | Controls, guidance, mission state, recording and replay | [Game](src/game/) · [Mission matrix](tests/mission-matrix.test.ts) |
 | Projection, cameras, surfaces and reusable line buffers | [Rendering](src/render/) · [Camera and trajectory tests](tests/flight-view.test.ts) |
 | Browser lifecycle, frame timing, instruments and prompts | [Platform](src/platform/) · [UI](src/ui/) · [Host tests](tests/browser-host.test.ts) |
 
-Keep the simulation and game modules independent of Three.js, the DOM and browser storage. The shipping game uses patched two-body gravity. Preserve the older perturbed model for compatible replays. The lunar switch occurs 6,000 km from the Moon's **center**.
+Keep the simulation and game modules independent of Three.js, the DOM and browser storage. The shipping game selects `continuous` gravity. In the Earth-centered frame the lunar contribution includes the indirect acceleration term. The 6,000 km threshold serves navigation and display logic. Preserve `patched` and `perturbed` for historical recordings.
 
 ### Before opening a pull request
 
@@ -81,8 +127,12 @@ Keep the simulation and game modules independent of Three.js, the DOM and browse
 4. Check every frame for missing segments, stale predictions, camera drift and unexpected recovery. Keep visible vertex error below 0.01 CSS pixels. Include key screenshots and a clean browser console. For timing changes, include the entire real-time run and its worst interval.
 5. Link the issue in a draft PR. Describe the player-visible change, why it matters, verification results, risks and rollback. Keep in-game text, code comments, test names and commit subjects in Chinese. Do not commit browser data, local configuration or unrelated captures.
 
-### Baseline and references
+</details>
 
-At [945ddae](https://github.com/Yhx888/star-launch-web/commit/945ddaecf981a737d9f411234c7a8f9c93256eb7), 284 tests passed. The three viewport runs checked 67,776 fixed-input frames. A separate 1440×900 real-time flight landed in 291.79 s at 59.94 FPS with a 17.5 ms maximum interval. An earlier 304.3 ms stall remains unexplained. These figures describe one test environment.
+## Flight log
 
-The detailed project documents are in Chinese. [AGENTS.md](AGENTS.md) defines the product rules and acceptance criteria. [HANDOFF.md](HANDOFF.md) records measurements and reproduction steps. [VISUAL_PLAN.md](VISUAL_PLAN.md) compares successive builds. The maintainer's machine-specific tooling paths are not needed to run the game.
+The [December 27, 2026 flight audit](HANDOFF.md) covered **137,799 frames** across 1024×768, 1280×720 and 1440×900. At each size, the [manual flight](tests/transfer-window.test.ts) touched down at **6.03 m/s** and autopilot at **2.99 m/s**. A separate real-time autopilot flight took **4 min 55 s**.
+
+[Project rules](AGENTS.md) · [Flight audit](HANDOFF.md) · [In-game gallery](VISUAL_PLAN.md) · [Third-party notices](public/THIRD_PARTY_NOTICES.txt)
+
+<p align="center"><strong><a href="https://yhx888.github.io/Stellar-Launch/">Return to the launch pad →</a></strong></p>

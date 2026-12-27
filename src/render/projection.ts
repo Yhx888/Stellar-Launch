@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Vector2 } from "../simulation/types";
+import type { GravityModel, Vector2 } from "../simulation/types";
 import { EARTH, MOON, moonInfluenceWeight, moonPosition } from "../simulation/physics";
 import { magnitude } from "../simulation/vector";
 import { EARTH_RADIUS, MAP_SCALE } from "./framing";
@@ -32,14 +32,14 @@ export function moonVisualAltitude(moonSurfaceAltitude: number): number {
  * 火箭渲染位置：地心口径投影与月心锚定投影按 SOI 权重混合。
  * 近月区若沿用地心口径，箭体会悬在月球视觉球面之外；月心锚定保证着陆时贴合月面。
  */
-export function projectRocketPosition(position: Vector2, altitude: number, time: number): Vector2 {
+export function projectRocketPosition(position: Vector2, altitude: number, time: number, model?: GravityModel): Vector2 {
   const earthRadiusPhys = Math.hypot(position.x, position.y);
   const earthRendered = EARTH_RADIUS + visualAltitude(altitude);
   const earthPoint = {
     x: earthRadiusPhys > 0 ? position.x / earthRadiusPhys * earthRendered : 0,
     y: earthRadiusPhys > 0 ? position.y / earthRadiusPhys * earthRendered : earthRendered
   };
-  const moon = moonPosition(time);
+  const moon = moonPosition(time, model);
   const toRocket = { x: position.x - moon.x, y: position.y - moon.y };
   const moonDistance = Math.hypot(toRocket.x, toRocket.y);
   const weight = moonInfluenceWeight(moonDistance);
@@ -59,9 +59,11 @@ export function projectRocketPosition(position: Vector2, altitude: number, time:
 /**
  * 游戏中天体、火箭和所有轨迹共用等比例坐标。局部高度诊断仍可使用地心/月心放大视图。
  */
-export function projectScenePoint(point: Vector2, time: number, uniform = false, out = new THREE.Vector3()): THREE.Vector3 {
+export function projectScenePoint(
+  point: Vector2, time: number, uniform = false, out = new THREE.Vector3(), model?: GravityModel
+): THREE.Vector3 {
   if (uniform) return out.set(point.x * MAP_SCALE, point.y * MAP_SCALE, 0);
-  const projected = projectRocketPosition(point, Math.hypot(point.x, point.y) - EARTH.radius, time);
+  const projected = projectRocketPosition(point, Math.hypot(point.x, point.y) - EARTH.radius, time, model);
   return out.set(projected.x, projected.y, 0);
 }
 
@@ -75,13 +77,14 @@ export function projectPredictionLine(
   rocketAltitude = 0,
   viewHeight = 0,
   time = 0,
-  headroom = 0.65
+  headroom = 0.65,
+  model?: GravityModel
 ): THREE.Vector3[] {
   if (!rocketPosition || rawPoints.some(point => magnitude(point) <= EARTH.radius + 0.01)) {
     return rawPoints.map(point => projectScenePoint(point, time, true));
   }
-  if (rocketAltitude >= 100_000) return rawPoints.map(point => projectScenePoint(point, time));
-  const anchor = projectScenePoint(rocketPosition, time);
+  if (rocketAltitude >= 100_000) return rawPoints.map(point => projectScenePoint(point, time, false, undefined, model));
+  const anchor = projectScenePoint(rocketPosition, time, false, undefined, model);
   const extent = rawPoints.reduce((peak, p) =>
     Math.max(peak, Math.hypot(p.x - rocketPosition.x, p.y - rocketPosition.y)), 1);
   const scale = viewHeight * headroom * Math.tanh(extent / 80_000) / extent;

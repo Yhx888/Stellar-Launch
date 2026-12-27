@@ -1,55 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
   <defs>
-    <linearGradient id="space" x1="0" x2=".28" y2="1">
-      <stop stop-color="#0c1834"/><stop offset=".47" stop-color="#152548"/><stop offset="1" stop-color="#23405a"/>
+    <linearGradient id="ink" x1=".32" y1="0" x2=".51" y2="1">
+      <stop stop-color="#11374b"/>
+      <stop offset=".58" stop-color="#174e63"/>
+      <stop offset="1" stop-color="#23677c"/>
     </linearGradient>
-    <linearGradient id="veil" x1=".29" y1="0" x2=".66" y2="1">
-      <stop stop-color="#4563a4" stop-opacity="0"/><stop offset=".21" stop-color="#8272b8" stop-opacity=".22"/>
-      <stop offset=".36" stop-color="#b17fb3" stop-opacity=".11"/><stop offset=".54" stop-color="#6892cd" stop-opacity=".04"/>
-      <stop offset=".74" stop-color="#338faf" stop-opacity=".16"/><stop offset="1" stop-color="#4fb9a1" stop-opacity="0"/>
-    </linearGradient>
-    <pattern id="far" width="317" height="283" patternUnits="userSpaceOnUse" fill="#d6ebff">
-      <path d="M3 66h2v1H3zm187 30h1v2h-1zM115 89h1v1h-1zm-45 32h1v1h-1zm29 113h2v1h-2zm176 38h1v2h-1z"/>
-      <circle cx="38" cy="167" r=".86"/><circle cx="69" cy="260" r=".68"/><circle cx="111" cy="186" r=".92"/>
-      <circle cx="162" cy="41" r="1"/><circle cx="52" cy="52" r=".62"/><circle cx="198" cy="91" r=".87"/>
-      <circle cx="271" cy="149" r="1"/><circle cx="227" cy="65" r=".62"/><circle cx="268" cy="122" r=".74"/>
-      <circle cx="141" cy="223" r=".73"/><circle cx="205" cy="207" r=".83"/><circle cx="87" cy="12" r=".56"/>
-      <circle cx="302" cy="254" r=".95"/><circle cx="296" cy="19" r="1"/><circle cx="223" cy="178" r=".57"/>
-    </pattern>
-    <g id="star"><path d="M0-6 1.1-1.1 5 0 1.1 1.1 0 6-1.1 1.1-5 0-1.1-1.1Z"/></g>
-    <g id="group">
-      <circle r="1.4"/><circle cx="94" cy="-54" r=".8"/><circle cx="19" cy="-38" r="1"/>
-      <circle cx="114" cy="70" r=".7"/><circle cx="100" cy="62" r="1.4"/><circle cx="55" cy="-16" r=".8"/>
-      <circle cx="117" cy="82" r="1"/><circle cx="101" cy="-37" r=".8"/><circle cx="23" cy="-11" r=".65"/>
-    </g>
   </defs>
-  <path fill="url(#space)" d="M0 0h1600v1000H0z"/>
-  <path fill="url(#veil)" d="M0 0h1600v1000H0z"/>
-  <g fill="#a2caff">
-    <path opacity=".031" d="M0 490 146 393 385 310 491 223 739 126 899 100 1104 0H781L493 139 291 186 0 361Z"/>
-    <path opacity=".032" d="M0 461 373 290 606 153 827 97 1081 0H888L684 62 522 152 316 219 236 298 0 374Z"/>
-    <path opacity=".024" d="M0 369 279 270 620 167 979 0H831L614 116 355 160 0 325Z"/>
-  </g>
-  <g fill="#62dccc">
-    <path opacity=".032" d="M1600 460 1276 685 1126 716 903 837 513 1000H905l377-103 318-157Z"/>
-    <path opacity=".022" d="M1600 551 1381 636 1240 757 987 834 675 1000H814l319-114 467-237Z"/>
-  </g>
-  <g fill="#ffdec8" opacity=".7">
-    <circle cx="484" cy="219" r="1.31"/><circle cx="519" cy="203" r=".96"/><circle cx="507" cy="231" r=".88"/>
-    <circle cx="487" cy="209" r=".82"/><circle cx="421" cy="252" r=".98"/><circle cx="560" cy="185" r="1.35"/>
-    <circle cx="394" cy="244" r=".91"/><circle cx="645" cy="136" r="1.16"/>
-  </g>
-  <path fill="url(#far)" opacity=".51" d="M0 0h1600v1000H0z"/>
-  <path fill="url(#far)" transform="rotate(22 800 500) scale(.61)" opacity=".54" d="M-500-1000h4500v4500H-500z"/>
-  <g fill="#a9e3f2">
-    <use href="#group" x="279" y="530"/><use href="#group" x="441" y="278"/><use href="#group" x="1350" y="208"/>
-    <use href="#group" x="1250" y="642"/><use href="#group" x="751" y="775"/><use href="#group" x="803" y="121"/>
-    <use href="#star" transform="translate(376 711) scale(.61)"/><use href="#star" transform="translate(1264 198) scale(.76)"/>
-    <use href="#star" transform="translate(610 192) scale(.82)"/><use href="#star" transform="translate(954 842) scale(.68)"/>
-  </g>
-  <g fill="#ffdaa7">
-    <use href="#star" transform="translate(297 362) scale(.96)"/><use href="#star" transform="translate(1169 570) scale(.75)"/>
-    <use href="#star" transform="translate(741 749) scale(.5)"/><use href="#star" transform="translate(1502 347) scale(.5)"/>
-    <circle cx="1055" cy="372" r="1.6"/><circle cx="573" cy="602" r="1.3"/><circle cx="402" cy="214" r="1.4"/>
-  </g>
+  <path fill="url(#ink)" d="M0 0H1440V900H0Z"/>
 </svg>

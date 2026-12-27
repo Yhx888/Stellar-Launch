@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed, formatThrottle, phaseName } from "../src/ui/format";
 import { loadProgress, saveBestOrbit } from "../src/platform/storage";
 import { flightGuidance } from "../src/ui/guidance";
+import { FlightGame } from "../src/game/application";
 import { createInitialFlightState } from "../src/simulation/flight";
 import { MOON, moonPosition, moonVelocity } from "../src/simulation/physics";
 import rocketConfig from "../src/data/rocket.json";
@@ -23,6 +24,80 @@ describe("界面数据", () => {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value)
     });
+  });
+
+  test("转向过头且正在低空下坠，先提示救援，不能引导朝地面加油", () => {
+    const game = new FlightGame(rocketConfig, false, "continuous");
+    const { sim } = game.session;
+    const fly = (frames: number) => {
+      for (let i = 0; i < frames; i++) game.advance(1/60);
+    };
+    game.command("EnterLaunch");
+    game.command("CloseHelp");
+    game.command("Space");
+    game.command("ArrowRight");
+    fly(960);
+    game.command("ArrowRight", false);
+    game.command("ArrowDown");
+    fly(45);
+    game.command("ArrowDown", false);
+    const guide = flightGuidance(sim.state, sim.mission.phase, false);
+    expect(sim.state.prevRadialVel).toBeLessThan(-50);
+    expect(guide.pitch).toBeLessThan(-60);
+    expect(guide.power).not.toBe("ArrowUp");
+    expect(guide.detail).toMatch(/A.*R/);
+    game.command("KeyA");
+    fly(240);
+    expect(sim.state.altitude).toBeGreaterThan(2400);
+    expect(sim.state.prevRadialVel).toBeGreaterThan(0);
+  });
+
+  test("着陆前推力过大导致上升，提示先收推力，关机后和自动接管时说明回落", () => {
+    const elapsed = 500;
+    const moon = moonPosition(elapsed,"continuous"), v = moonVelocity(elapsed,"continuous");
+    const state = { ...createInitialFlightState(rocketConfig, "continuous"), elapsed, currentStage: 2,
+      position: { x: moon.x, y: moon.y + MOON.radius + 73 }, velocity: { x: v.x, y: v.y + 39 },
+      throttle: .1, ignited: true };
+    const guide = flightGuidance(state, "FREE_FLIGHT", false, undefined, undefined, "moon-impact");
+    expect(guide.title).toContain("上升");
+    expect(guide.detail).toContain("X");
+    expect(guide.detail).toContain("制动");
+    expect(guide.cutoff).toBe(true);
+    const lowRise = { ...state, velocity: { x: v.x, y: v.y + 1 } };
+    const rising = (kind: "coast" | "overspeed", speed: number) =>
+      flightGuidance(lowRise, "FREE_FLIGHT", false, undefined, undefined, "moon-impact", false, undefined, { kind, speed });
+    expect(rising("coast", 15.2).title).toContain("15.2 m/s");
+    expect(rising("overspeed", 41.11).title).toContain("41.11 m/s");
+    expect(rising("overspeed", 41.11).detail).toContain("关机");
+    const coast = { ...state, ignited: false, throttle: 0 };
+    for (const auto of [true, false]) {
+      const waiting = flightGuidance(coast, "FREE_FLIGHT", auto, "DESCENT", undefined, "moon-impact");
+      expect(waiting.title + waiting.detail).toContain("回落");
+      expect(waiting.detail).not.toContain("按 X");
+    }
+  });
+
+  test("只有满推且方向正确时才预告关机窗口，低油门、侧推和倒飞分别指明调整方法", () => {
+    const base = createInitialFlightState(rocketConfig, "continuous");
+    const moon = moonPosition(0, "continuous"), v = moonVelocity(0, "continuous");
+    const guide = (throttle: number, pitch: number, seconds: number, gap = 60) => {
+      const state = { ...base, currentStage: 2, angle: pitch*Math.PI/180, throttle, ignited: true,
+        position: { x: moon.x, y: moon.y + MOON.radius + gap }, velocity: { x: v.x + 3, y: v.y - 60 } };
+      return flightGuidance(state, "FREE_FLIGHT", false, undefined, undefined, "moon-impact", false, undefined,
+        { kind: "brake", targetPitch: 93, drop: 11.4, seconds });
+    };
+    expect(guide(.15, 91, .38).detail).toContain("油门");
+    expect(guide(.15, 91, .38).detail).not.toContain("准备");
+    expect(guide(1, 50, .38).detail).toContain("先对准");
+    expect(guide(1, -90, .38).detail).toMatch(/关机.*转向/);
+    expect(guide(1, -90, .38).detail).not.toContain("秒刹停");
+    expect(guide(1, 90, 3).detail).not.toContain("准备按 X");
+    const soon = guide(1, 90, .38);
+    expect(soon.detail).toContain("准备按 X");
+    expect(soon.cutoff).toBeFalsy();
+    const tight = guide(1, 90, .38, 10);
+    expect(tight.detail).toContain("制动");
+    expect(tight.detail).not.toContain("恢复");
   });
 
   test("手动达到逃逸能量后优先提示收油和恢复，不再要求顺行加速", () => {
@@ -109,6 +184,27 @@ describe("界面数据", () => {
     expect(guidance.detail).toContain("Space");
   });
 
+  test("延迟分离一级已经有足够远地点时，先滑行而不提示连续按两次空格", () => {
+    const base = createInitialFlightState(rocketConfig, "continuous");
+    const state = { ...base, altitude: 38_734, ignited:true, throttle:1,
+      orbit:{ ...base.orbit, apoapsis:183_270 }, velocity: { x:0, y:1700 } };
+    const cue = flightGuidance(state, "ASCENT", false);
+    expect(cue.coast).toBe(true);
+    expect(cue.stage).toBe(true);
+    expect(cue.detail).toMatch(/分离|抛弃/);
+    expect(cue.detail).toContain("滑行");
+    expect(cue.detail).not.toContain("再按一次");
+  });
+
+  test("自动驾驶在二级分离后的滑行期间不会宣称正在加速抬升近地点", () => {
+    const base = createInitialFlightState(rocketConfig);
+    const state = { ...base, currentStage: 2, altitude: 107_000, ignited: true, throttle: 0,
+      orbit: { ...base.orbit, apoapsis: 185_000 }, velocity: { x: 450, y: 1000 } };
+    const guide = flightGuidance(state, "INSERTION", true, "ASCENT");
+    expect(guide.title).toContain("滑行");
+    expect(guide.detail).toContain("70 km");
+  });
+
   test("自由飞行不再显示上升阶段指引", () => {
     const guidance = flightGuidance(createInitialFlightState(rocketConfig), "FREE_FLIGHT", false);
 
@@ -146,6 +242,16 @@ describe("界面数据", () => {
     expect(guide(true).detail).not.toContain("查看全局航线");
   });
 
+  test("月球高空修正横移时不提前宣称已在减速", () => {
+    const base=createInitialFlightState(rocketConfig,"continuous");
+    const moon=moonPosition(9876,"continuous"), v=moonVelocity(9876,"continuous");
+    const state={ ...base,elapsed:9876,position:{x:moon.x,y:moon.y+MOON.radius+1_291_700},
+      velocity:{x:v.x-267,y:v.y-1816},throttle:.0014,ignited:true };
+    const guide=flightGuidance(state,"FREE_FLIGHT",true,"DESCENT");
+    expect(guide.detail).not.toContain("正在减速");
+    expect(guide.title).toContain("进近");
+  });
+
   test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {
     const base = createInitialFlightState(rocketConfig);
     expect(flightGuidance(base, "ASCENT", true, "ASCENT").detail).toContain("35 km");
@@ -170,8 +276,35 @@ test("地图可通过 M 切换，推力预估由玩家单独开启", () => {
 test("手册说明当前弹道与推力预估，火箭视角也能操作图例", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const app = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-  expect(html.slice(html.indexOf('id="help-menu"'))).toContain("推力预估");
+  const manual = html.slice(html.indexOf('id="help-menu"'));
+  expect(manual).toContain("推力预估");
+  expect(manual).toContain("制动");
+  expect(manual).toContain("目标角");
+  expect(manual).not.toMatch(/Esc 暂停或重新发射/);
   expect(app).not.toMatch(/"map-legend"\)\.hidden\s*=.*scene\.mapMode/);
+});
+
+test("两套镜头提供独立缩放与复位入口，进阶遥测按需展开，手册说明模拟视角手势", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const id of ["zoom-in", "zoom-out", "fit-view"]) {
+    expect(html).toMatch(new RegExp('<button id="' + id + '"[^>]*aria-label='));
+  }
+  expect(html).toMatch(/<details[^>]*>\s*<summary>.*遥测/);
+  const guide = html.slice(html.indexOf('id="help-menu"'));
+  for (const phrase of ["模拟视角","滚轮","拖动","复位"]) expect(guide).toContain(phrase);
+});
+
+test("公开分享使用 HTTPS 游戏入口和同目录的静态封面，预览无需运行脚本", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const meta = (key: string) => html.match(new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`))?.[1];
+  expect(meta("og:title")).toContain("星辰发射台");
+  expect(meta("og:description")).toBeTruthy();
+  expect(meta("twitter:card")).toBe("summary_large_image");
+  const page = new URL(meta("og:url")!);
+  expect(page.protocol).toBe("https:");
+  expect(meta("og:image")).toBe(new URL("stellar-launch.jpg", page).href);
+  const cover = readFileSync(new URL("../public/stellar-launch.jpg", import.meta.url));
+  expect(cover.readUInt16BE(0)).toBe(0xffd8);
 });
 
 test("页面声明图标以避免浏览器请求缺失的 favicon.ico", () => {
