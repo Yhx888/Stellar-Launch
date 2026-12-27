@@ -18,3 +18,12 @@ test_*.mjs
 .playwright-cli/
 devserver.log
 preview.log
+
+# 本地验收副本与批量截图。新增精选图用 git add -f 明确选取。
+/.verify/
+/artifacts/
+/screenshots/**/*.png
+/screenshots/**/*.jpg
+
+# 飞行开发会话仅保留在本机
+/.pi/sessions/
