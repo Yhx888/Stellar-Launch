@@ -175,6 +175,44 @@ test("第八课自动放腿不提示按键干预，触月后才显示着陆结�
   expect(sim.state.landed).toBe(true);
 });
 
+test.each([1, 2, 3, 4, 5, 6, 7, 8])("第 %i 课每条字幕都留足阅读时间，停下来读时飞行状态不变，暂停不消耗阅读时间", number => {
+  const { at, lesson, sim } = watch(number);
+  const shown: { text: string; seconds: number }[] = [];
+  let held = 0;
+  while (lesson.playing) {
+    const { title, detail } = at(lesson.seconds);
+    const text = title + detail;
+    if (shown.at(-1)?.text !== text) shown.push({ text, seconds: 0 });
+    const { reading } = lesson;
+    const before = sim.state;
+    if (reading && !held++) {
+      lesson.paused = true;
+      for (let i = 0; i < 600; i++) lesson.advance(1 / 60);
+      lesson.paused = false;
+      expect(lesson.reading).toBe(true);
+    }
+    lesson.advance(1 / 60);
+    if (reading) expect(sim.state).toBe(before);
+    shown.at(-1)!.seconds += 1 / 60;
+  }
+  expect(held).toBeGreaterThan(0);
+  // 最后一条在结束后仍然可见，其余字幕连读带看每秒不超过七个字。
+  for (const { text, seconds } of shown.slice(0, -1)) expect(text.length / seconds, text).toBeLessThanOrEqual(7);
+  expect(lesson.reading).toBe(false);
+});
+
+test("在第一条字幕期间重播，也会重新留出阅读时间", () => {
+  watch(1);
+  const game = classroom();
+  const draw = createLessonPanel();
+  draw(game.lessons!);
+  while (game.lessons!.reading) game.advance(1 / 60);
+  expect(game.lessons!.seconds).toBe(0);
+  game.command("ReplayLesson");
+  draw(game.lessons!);
+  expect(game.lessons!.reading).toBe(true);
+});
+
 test("首页选看任意一节飞行课堂，暂停和重播只控制演示，不产生玩家飞行记录", () => {
   const game = classroom();
   const saved = game.session.sim.snapshot();

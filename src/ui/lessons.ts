@@ -73,6 +73,10 @@ const captions: readonly (readonly Cue[])[] = [
   ]
 ];
 
+// 换字幕时按每秒八个字停住演示。读完再继续飞，原有的演示时长留给观察画面。
+const READING_SPEED = 8;
+const readingTime = ([, , title, detail]: Cue) => (title.length + detail.length) / READING_SPEED;
+
 // 一句说明可跨过按键窗口。按键只在驾驶台给出同一建议时覆盖章节标记。
 function lessonKey(lesson: FlightLessons, guide: FlightCue | undefined, label: string): string {
   const { state, controls } = lesson.session.sim;
@@ -94,6 +98,7 @@ export function createLessonPanel() {
   return (lesson: FlightLessons) => {
     if (lesson !== previous) {
       previous = lesson;
+      cue = undefined;
       const number = lesson.index + 1;
       captions.forEach((_, i) => byId("lesson-" + (i+1)).setAttribute("aria-current", String(i+1 === number)));
       byId("lesson-number").textContent = "第 " + number + " / " + captions.length + " 课";
@@ -119,6 +124,8 @@ export function createLessonPanel() {
       cue = next;
       byId("lesson-title").textContent = cue[2];
       byId("lesson-detail").textContent = cue[3];
+      // 最后一条在演示结束后仍留在面板上，不必再停。
+      if (i < rows.length - 1) lesson.holdFor(readingTime(cue));
     }
     const state = lesson.ended ? "结束" : lesson.paused ? "已暂停" : "演示中";
     if (status !== state) {
@@ -128,7 +135,7 @@ export function createLessonPanel() {
       play.setAttribute("aria-label", label + "演示");
       byId("lesson-play-label").textContent = label;
     }
-    const elapsed = clock(lesson.seconds) + " / " + clock(lesson.duration);
+    const elapsed = lesson.reading ? "先读说明" : clock(lesson.seconds) + " / " + clock(lesson.duration);
     if (time.textContent !== elapsed) time.textContent = elapsed;
     bar.style.transform = "scaleX(" + lesson.seconds / lesson.duration + ")";
     const keys = lesson.session.sim.controls;
