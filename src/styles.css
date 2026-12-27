@@ -75,6 +75,7 @@ button { font: inherit; letter-spacing: 0; }
 }
 button:focus-visible { outline: 2px solid var(--coral); outline-offset: 4px; }
 #game-shell:has(.launch-gate:not(.hidden)) > :is(.flight-panel, .tool-rail, .control-deck) { visibility: hidden; }
+/* 明暗反转时字色与底色必须同步，分别渐变会让读数在中途消失。 */
 [data-dial="night"] :is(.flight-panel, .tool-rail, #lessons-menu) {
   --ink: #fff6dd;
   --muted: #c6dfda;
@@ -93,7 +94,6 @@ button:focus-visible { outline: 2px solid var(--coral); outline-offset: 4px; }
   --space: 11px; --row: 22px; --primary: 27px; --copy: 19px;
   background: var(--paper); color: var(--ink); border-radius: 18px;
   font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none;
-  transition: background-color 220ms, color 220ms;
 }
 [data-dial="coast"] .flight-panel { background-color: rgb(255 250 234 / 82%); }
 .flight-panel :is(button, summary) { pointer-events: auto; cursor: pointer; }
@@ -206,8 +206,9 @@ button:focus-visible { outline: 2px solid var(--coral); outline-offset: 4px; }
   width: 46px; height: 46px; display: grid; place-items: center;
   color: var(--ink); background: var(--paper); border: 0; border-radius: 50%;
   cursor: pointer;
-  transition: transform 180ms ease, color 180ms ease, background 180ms ease;
+  transition: transform 180ms ease;
 }
+.pause-menu button { transition: transform 180ms ease, color 180ms ease, background 180ms ease; }
 .tool-rail button:hover, .tool-rail button:focus-visible { transform: translateX(-3px); background: white; color: #184f60; }
 .tool-rail button[aria-pressed="true"] { color: white; background: #187681; }
 [data-dial="night"] .tool-rail button[aria-pressed="true"] { color: #11374b; background: #a1ddce; }
@@ -352,7 +353,6 @@ button:focus-visible { outline: 2px solid var(--coral); outline-offset: 4px; }
   position: absolute; z-index: 5; top: 16px; right: 16px; width: clamp(256px, 23vw, 314px);
   padding: clamp(16px, 1.5vw, 22px); color: var(--ink); border-radius: 18px;
   background: var(--paper); animation: reveal 200ms ease-out; font-variant-numeric: tabular-nums;
-  transition: background-color 220ms, color 220ms;
 }
 #lessons-menu :is(header, footer, .lesson-playback, .lesson-caption > div) {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -362,7 +362,7 @@ button:focus-visible { outline: 2px solid var(--coral); outline-offset: 4px; }
   display: inline-flex; justify-content: center; align-items: center; gap: 7px;
   background: transparent; color: var(--ink); border: 0; border-radius: 8px;
   font-size: 13px; padding: 0 6px; cursor: pointer;
-  transition: color 120ms, background-color 120ms, transform 120ms;
+  transition: transform 120ms;
 }
 #lessons-menu button:hover { background: var(--key); }
 #lessons-menu button:active { transform: scale(.96); }

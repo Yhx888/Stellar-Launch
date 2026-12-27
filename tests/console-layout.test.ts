@@ -11,6 +11,18 @@ test("背景、仪表、控制台和菜单都没有颗粒纹理遮罩", () => {
   expect(css.match(/(?:grain\.(?:png|svg)|\.paper-grain|feTurbulence)/g)).toBeNull();
 });
 
+test("日夜切换时仪表、工具栏和课堂的字色与底色同帧切换，避免过渡中相互抵消", () => {
+  const styles = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  for (const selector of [".flight-panel", ".tool-rail button", "#lessons-menu", "#lessons-menu button"]) {
+    const rules = blocks.filter(([, names]) => names!.split(",").some(s => s.trim() === selector));
+    expect(rules.length, selector).toBeGreaterThan(0);
+    for (const [, , body] of rules) {
+      expect(body, selector).not.toMatch(/transition(?:-property)?:[^;}]*\b(?:all|color|background)\b/);
+    }
+  }
+});
+
 test("驾驶台按住时回应对应读数，支腿展开状态和四种级段操作均有图形反馈", () => {
   expect(css).toMatch(/\.pitch-gauge:has\([^)]*\.active/);
   expect(css).toMatch(/\.throttle-gauge:has\([^)]*\.active/);
