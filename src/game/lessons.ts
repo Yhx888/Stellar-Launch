@@ -56,6 +56,7 @@ export class FlightLessons {
   private frame = 0;
   private pending = 0;
   private nextAction = 0;
+  private hold = 0;
   paused = false;
 
   constructor(config: RocketConfig, readonly index = 0) {
@@ -80,6 +81,7 @@ export class FlightLessons {
   get duration() { return (this.clip.end - this.clip.start) / 60; }
   get ended() { return this.frame >= this.clip.end; }
   get playing() { return !this.paused && !this.ended; }
+  get reading() { return this.hold > 0 && !this.ended; }
   get mapMode() { return this.frame >= (this.clip.mapAt ?? Infinity); }
   get burnPreview() { return this.frame >= (this.clip.burnAt ?? Infinity); }
   get last() { return this.index === clips.length - 1; }
@@ -95,8 +97,15 @@ export class FlightLessons {
     this.frame++;
   }
 
+  /** 换字幕时先停住演示，留出阅读时间。只推迟下一帧，不改动飞行状态和按键记录。 */
+  holdFor(seconds: number) { this.hold = seconds; }
+
   advance(delta: number) {
     if (!this.playing || !Number.isFinite(delta) || delta <= 0) return;
+    if (this.hold > 0) {
+      this.hold -= Math.min(.1,delta);
+      return;
+    }
     this.pending += Math.min(.1,delta) * 60;
     while (this.pending >= 1 - 1e-9 && !this.ended) {
       this.tick();
