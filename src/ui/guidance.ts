@@ -12,6 +12,7 @@ interface Instruction {
   cutoff?: boolean;
 }
 export type FlightGuidance = Instruction & FlightCue;
+export const THIRD_STAGE_IGNITION_KEYS = "Space 或 X";
 
 const AUTOPILOT_PHASE_GUIDANCE: Record<MoonMissionPhase, Instruction> = {
   ASCENT: { title: "自动驾驶 · 轨道注入", detail: "正在转向顺行方向，将近地点抬升到 100 km 以上。" },
@@ -176,7 +177,8 @@ export function flightGuidance(state: FlightState, phase: FlightPhase, autopilot
 function ascentInstruction(state: FlightState, phase: FlightPhase, cue: FlightCue): Instruction {
   if (cue.stage && !state.ignited) {
     if (state.currentStage === 0) return { title: "点火升空", detail: "按 Space 以满推力点火，升至 2 km 再转向。" };
-    return { title: state.currentStage === 1 ? "点燃二级" : "点燃三级", detail: "再按一次 Space 点火，继续加速。" };
+    if (state.currentStage === 1) return { title: "点燃二级", detail: "再按一次 Space 点火，继续加速。" };
+    return { title: "点燃三级", detail: `按 ${THIRD_STAGE_IGNITION_KEYS} 点火，继续加速。` };
   }
   if (cue.stage && state.currentStage === 0) {
     return {

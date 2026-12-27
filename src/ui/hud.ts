@@ -8,7 +8,7 @@ import {
   approachLabel, approachSpeed, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed,
   formatThrottle, lunarAltitude, missionTime, phaseName, trajectoryLabel
 } from "./format";
-import { flightGuidance } from "./guidance";
+import { flightGuidance, THIRD_STAGE_IGNITION_KEYS } from "./guidance";
 import { mapReadings } from "./mapReadings";
 import { mapLayout } from "./mapLayout";
 
@@ -37,10 +37,10 @@ function pressed(element: HTMLElement, active: boolean): void {
   attribute(element, "aria-pressed", String(active));
 }
 
-function describe(button: HTMLButtonElement, label: string, shortcut: string): void {
+function describe(button: HTMLButtonElement, label: string, shortcut: string, hint = shortcut): void {
   attribute(button, "aria-label", label);
   attribute(button, "aria-keyshortcuts", shortcut);
-  attribute(button, "title", label + "（" + shortcut + "）");
+  attribute(button, "title", label + "（" + hint + "）");
 }
 
 function updateLunarData(state: Frame["state"], height: number): void {
@@ -202,7 +202,7 @@ export function createHud() {
     const action = !state.ignited ? "点火" : !lastStage ? "分级" : state.throttle > 0 ? "关机" : "重启";
     write(byId("stage-action"), action);
     attribute(stage, "data-action", action);
-    describe(stage, action, lastStage ? "X" : "Space");
+    describe(stage, action, lastStage ? "X" : "Space", lastStage && !state.ignited ? THIRD_STAGE_IGNITION_KEYS : undefined);
     // 支腿在收放途中也能反向操作，按钮跟随目标状态，避免到位前重复发出同一指令。
     const open = landingGearTarget(state, lunarHeight);
     const unavailable = !lastStage || state.landed;

@@ -261,6 +261,20 @@ test("点火、分级、末级关机和零推力重启的图标、按键、文�
   check("点火", "X");
 });
 
+test.each(["Space", "KeyX"])("三级未点火时指引和按钮同时说明两种点火键，用 %s 点火后只标 X 关机", key => {
+  const { game, get, draw } = instruments();
+  for (let i = 0; i < 4; i++) game.command("Space");
+  draw(game.frame());
+  const stage = get("stage-button");
+  expect(get("guide-key").textContent).toBe("Space");
+  expect(stage.getAttribute("title")).toContain("Space 或 X");
+  expect(get("guide-detail").textContent).toContain("Space 或 X");
+  expect(game.command(key)).toBe("ignited");
+  draw(game.frame());
+  expect(stage.getAttribute("title")).toBe("关机（X）");
+  expect(get("guide-detail").textContent).not.toContain("Space 或 X");
+});
+
 test("操作支腿或末级关机接管自动驾驶，通知只播报最近一次动作", () => {
   vi.useFakeTimers();
   const { shell, get } = screen();

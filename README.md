@@ -58,8 +58,8 @@ The bottom console mirrors the arrow keys. Hold a button with the mouse or use t
 | :--- | :--- |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Raise or lower the throttle |
 | <kbd>←</kbd> <kbd>→</kbd> | Rotate counterclockwise or clockwise |
-| <kbd>Space</kbd> | Ignite a stage or separate a lit stage |
-| <kbd>X</kbd> | Shut down or restart the third-stage engine |
+| <kbd>Space</kbd> | Ignite an unlit stage or separate the first or second stage |
+| <kbd>X</kbd> | Ignite, shut down or restart the third-stage engine |
 | <kbd>G</kbd> | Extend or retract the landing legs. They deploy automatically below 3.2 km unless you override them |
 | <kbd>A</kbd> | Toggle autopilot |
 | <kbd>M</kbd> | Switch between the rocket and the trajectory map |
