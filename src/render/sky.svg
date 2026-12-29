@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
   <defs>
-    <linearGradient id="ink" x1=".32" y1="0" x2=".51" y2="1">
-      <stop stop-color="#11374b"/>
-      <stop offset=".58" stop-color="#174e63"/>
-      <stop offset="1" stop-color="#23677c"/>
+    <linearGradient id="ink" x1=".38" y1="0" x2=".5" y2="1">
+      <stop stop-color="#161d42"/>
+      <stop offset=".5" stop-color="#2a2f63"/>
+      <stop offset=".82" stop-color="#4c4180"/>
+      <stop offset="1" stop-color="#74538f"/>
     </linearGradient>
   </defs>
   <path fill="url(#ink)" d="M0 0H1440V900H0Z"/>

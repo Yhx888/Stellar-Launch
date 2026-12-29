@@ -40,5 +40,5 @@ export function paperLayer() {
     piece.renderOrder = order;
     return piece;
   }
-  return { face, rect, line, disc, mesh };
+  return { face, rect, line, disc, mesh, count: () => vertices.length / 3 };
 }

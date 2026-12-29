@@ -85,7 +85,7 @@ const surface = (lunar: boolean) => `
   uniform vec3 knots[${2 * halfProfile + 1}];
   uniform float relief, localInk, ridgeDepth;
   uniform vec2 sunDirection;
-  const vec3 shadowInk=${lunar ? "vec3(200.,85.,63.)" : "vec3(18.,57.,80.)"}/255.;
+  const vec3 shadowInk=${lunar ? "vec3(140.,66.,112.)" : "vec3(34.,34.,92.)"}/255.;
   varying vec2 p, site;
   uniform vec2 contact;
   float hash(vec2 q) {
@@ -112,9 +112,12 @@ const surface = (lunar: boolean) => `
     } else depth=1.-length(p);
     vec3 color=vec3(0.);
     if(local<1.) {
-      // 同一个圆沿光向错开一小段，只给背光一侧露出的窄边上墨。
-      float shade=paperInk(length(p-.093*sunDirection)-1.);
-      color=mix(${lunar ? "moonGlobe" : "earthGlobe"}(p),shadowInk,.15*shade);
+      // 同一个圆沿光向错开两次，背光面叠出两层弯月。受光的边缘再留一线亮色。
+      float shade=paperInk(length(p-.38*sunDirection)-1.);
+      float dusk=paperInk(length(p-.13*sunDirection)-1.);
+      float rimLight=paperInk(length(p+.022*min(1.,extent)*sunDirection)-1.);
+      color=mix(${lunar ? "moonGlobe" : "earthGlobe"}(p),shadowInk,.2*shade+.24*dusk);
+      color=mix(color,${lunar ? "vec3(1.,.985,.925)" : "vec3(.78,.95,.92)"},.6*rimLight);
       #ifndef LUNAR
         // 低轨只余一层透亮的大气边缘。云带的经度和宽度固定，镜头转过半圈也不改变光向。
         if(depth<.042 && extent<.42) {

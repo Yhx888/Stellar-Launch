@@ -116,7 +116,7 @@ export class FlightScene {
         void main(){
           float h=max(0.,length(p)-${EARTH_RADIUS});
           float haze=1.-smoothstep(0.,width,h);
-          gl_FragColor=vec4(.66,.94,1.,haze*.32*opacity);
+          gl_FragColor=vec4(mix(vec3(.74,.62,.96),vec3(.72,.95,1.),haze),haze*.42*opacity);
         }`
     })
   );
@@ -322,7 +322,7 @@ export class FlightScene {
       shell?.style.setProperty("--path-ink", "#" + path.getHexString());
       shell?.style.setProperty("--burn-ink", "#" + thrust.getHexString());
       shell?.style.setProperty("--trail-ink", "#" + trail.getHexString());
-      shell?.style.setProperty("--swatch", bright > .74 ? "#e0eee7" : "#132639");
+      shell?.style.setProperty("--swatch", bright > .74 ? "#e0eee7" : "#1c2148");
     }
 
     // 只在近景减弱很久以后再折返入镜的分支，收拢视线。完整地图保留全部线段的对比度。

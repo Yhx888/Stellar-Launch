@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { expect, test } from "vitest";
 import { ROCKET_VIEW_METRES } from "../src/render/framing";
 import { buildLaunchSite } from "../src/render/launchSite";
+import { PRINT_UNIT } from "../src/render/framing";
 import { buildTide } from "../src/render/tide";
 
 function tide(controlsHeight = 0) {
@@ -29,6 +30,21 @@ test("离开发射海域时水面和星屑同步淡出，进近月球时不继�
   expect(sea.visible && stars.visible).toBe(true);
   draw(1280, 720, 1, .65, 12e6, 40, true, false, .12, 1);
   expect(sea.visible || stars.visible).toBe(false);
+});
+
+test("港口建筑立在台面以上，火箭与检修臂两侧留空，随港口一起淡出", () => {
+  const site = new THREE.Group(), materials: THREE.Material[] = [];
+  buildLaunchSite(site, materials);
+  const town = site.getObjectByName("港口建筑") as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  const deck = site.getObjectByName("海上发射港") as THREE.Mesh;
+  const points = town.geometry.getAttribute("position");
+  for (let i = 0; i < points.count; i++) {
+    expect(points.getY(i)).toBeGreaterThanOrEqual(0);
+    // 箭翼半宽 39 个版画单位，塔架平台不能伸进这个范围。
+    expect(Math.abs(points.getX(i)) / PRINT_UNIT).toBeGreaterThan(45);
+  }
+  expect(town.renderOrder).toBeLessThan(deck.renderOrder);
+  expect(materials).toContain(town.material);
 });
 
 test("桥影和蒸汽同时遵循港口淡出及各自的高度衰减，重复绘制不叠乘", () => {

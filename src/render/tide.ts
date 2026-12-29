@@ -34,9 +34,13 @@ const water = `
     float depth=(shore-pix.y)/size.y;
     if (depth<0.) discard;
     float v=1.-pix.y/max(1.,shore);
-    vec3 top=lunar?vec3(.99,.780,.553):vec3(.502,.835,.780);
-    vec3 sea=mix(top,vec3(.275,.725,.741),min(1.,v/.24));
-    sea=mix(sea,vec3(.133,.475,.576),max(0.,(v-.24)/.76));
+    // 水面先接住天边的颜色，再沉到各自的深色。月海用紫色，与地球的青色分开。
+    vec3 top=lunar?vec3(1.,.765,.600):vec3(.988,.820,.714);
+    vec3 near=lunar?vec3(.780,.510,.608):vec3(.427,.773,.757);
+    vec3 deep=lunar?vec3(.239,.220,.455):vec3(.133,.384,.525);
+    float band=lunar?.34:.13;
+    vec3 sea=mix(top,near,smoothstep(0.,band,v));
+    sea=mix(sea,deep,max(0.,(v-band)/(1.-band)));
     if (!lunar) {
       // 桥面挡住了日光，只有拱洞下方能看见碎开的暖色高光。
       vec2 q=vec2(pix.x-sunPath.x,shore-pix.y)/max(1.,sunPath.y);
@@ -66,7 +70,7 @@ const water = `
         ripple(p,vec2(-.139,.487),vec2(1.529,.467),.014)),ripple(p,vec2(-1.37,.683),vec2(.18,.7),.011));
       float ink=imageOpacity*(1.-scatter)*(1.-.18*smoothstep(-1.,1.,p.y));
       sea=mix(sea,art,ink*disc);
-      sea=mix(sea,vec3(.24,.667,.698),cut*ink);
+      sea=mix(sea,lunar?vec3(.584,.404,.565):vec3(.286,.647,.690),cut*ink);
       sea=mix(sea,paper,foam*ink);
     }
     sea=mix(sea,vec3(1.,.958,.759),strike*.34);

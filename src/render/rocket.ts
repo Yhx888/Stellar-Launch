@@ -4,18 +4,21 @@ import { PRINT_UNIT, STAGE_GAP, STAGE_HEIGHTS, rocketVisualCenterY, stageBottomY
 import { paperLayer } from "./paper";
 
 const plum = 0x184f60, gold = 0xffc784, coral = 0xe45d41, ivory = 0xfff7df;
+// 箭身背光的一侧只加一块平涂，轮廓和分舱细节不变。
+const shade = 0xf0c7b0;
 
 export function rocketSection(stage: RocketStageConfig, index: number) {
   const { face, rect, disc, line, mesh } = paperLayer();
   const h = STAGE_HEIGHTS[index]! + STAGE_GAP;
-  const u = PRINT_UNIT, r = 19*u;
+  const u = PRINT_UNIT, r = 19*u, edge = 7*u;
   // 细节全在象牙白轮廓内。把接缝画在真实分级位置，拆开时不会把识别标记截断。
   const band = (y: number, thickness: number, color: number) => rect(color,-r,y,2*r,thickness*u);
   if (index === 0) {
     face(plum,-18*u,0,18*u,0,13*u,24*u,-13*u,24*u);
     rect(ivory,-r,24*u,2*r,h-24*u);
+    rect(shade,-r,24*u,r-edge,h-24*u);
     for (const s of [-1,1]) {
-      face(ivory,18*u*s,h-.01,37*u*s,47*u,39*u*s,6*u,18*u*s,20*u);
+      face(s < 0 ? shade : ivory,18*u*s,h-.01,37*u*s,47*u,39*u*s,6*u,18*u*s,20*u);
       line(plum,s*18*u,62*u,s*18*u,24*u,1.4*u);
       line(plum,s*18*u,62*u,s*12*u,68*u,1.4*u);
     }
@@ -23,18 +26,23 @@ export function rocketSection(stage: RocketStageConfig, index: number) {
     rect(coral,-7*u,30*u,14*u,3*u);
   } else if (index === 1) {
     rect(ivory,-r,0,2*r,h);
+    rect(shade,-r,0,r-edge,h);
     band(2*u,1.5,coral);
     band(h-2*u,2,plum);
     rect(plum,-1*u,22*u,2*u,20*u);
   } else {
     const peak = 2 * rocketVisualCenterY(0) - stageBottomY(index);
     rect(ivory,-r,0,2*r,peak-48*u);
-    const nose: number[] = [];
+    rect(shade,-r,0,r-edge,peak-48*u);
+    const nose: number[] = [], dim = [-edge,peak-48*u];
     for (let i=-20; i<=20; i++) {
       const t = Math.abs(i/20);
-      nose.push(Math.sign(i)*r*t*(2-t), peak-(54*t-6*t*t)*u);
+      const x = Math.sign(i)*r*t*(2-t), y = peak-(54*t-6*t*t)*u;
+      nose.push(x,y);
+      if (x <= -edge) dim.push(x,y);
     }
     face(ivory,...nose);
+    face(shade,...dim);
     band(2*u,2.4,coral);
     const seam = peak-53*u;
     rect(plum,-10*u,seam-.675*u,20*u,1.35*u);

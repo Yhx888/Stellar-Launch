@@ -1,18 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" preserveAspectRatio="none">
   <defs>
-    <linearGradient id="sunlit" x2=".14" y2="1">
-      <stop stop-color="#ff7a52"/><stop offset="1" stop-color="#ffb66b"/>
+    <linearGradient id="sunlit" x2=".1" y2="1">
+      <stop stop-color="#f06a5a"/><stop offset="1" stop-color="#ffb684"/>
+    </linearGradient>
+    <linearGradient id="dusk" x2="0" y2="1">
+      <stop stop-color="#95436f"/><stop offset="1" stop-color="#cf6a7b"/>
     </linearGradient>
     <linearGradient id="echo" x2="0" y2="1">
-      <stop stop-color="#eb865e" stop-opacity=".28"/><stop offset="1" stop-color="#f89775" stop-opacity="0"/>
+      <stop stop-color="#e5826f" stop-opacity=".34"/><stop offset="1" stop-color="#c06a86" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <!-- 岩层在月海的背光面形成单个拱口，回应发射港。 -->
-  <path fill="url(#sunlit)" d="M711 441 773 425 815 387 869 289 934 253 1057 234 1159 256 1238 325 1280 340V466H1145A116 116 0 1 0 913 466H768Z"/>
-  <path fill="#e67753" d="M914 466 905 422 913 380 944 352 997 330 1052 337 1115 378 1147 454 1203 454 1280 421V466H1145A116 116 0 1 0 913 466Z"/>
-  <path fill="#ffe4a1" d="M865 296 934 253 1057 234 1159 256 1053 240 935 257Z"/>
-  <path fill="url(#echo)" d="M768 466H913A116 116 0 0 0 1145 466H1280V608H862Z"/>
-  <path fill="#fff0bd" d="M727 466H1280V468H881ZM869 480H1118L920 482Z"/>
-  <path fill="#ffae6a" d="M0 364 134 391 239 435 341 459H0Z"/>
-  <path fill="url(#echo)" d="M0 459H341L151 523 0 540Z"/>
+  <!-- 岩壁分三级收分，只开一个半圆拱口，回应出发时的海港。 -->
+  <path fill="url(#dusk)" d="M1090 258V218L1106 206H1196L1208 180H1280V466H1165V304H1120V258Z"/>
+  <path fill="#f3a08a" d="M1106 206H1196L1193 211H1100ZM1208 180H1280V185H1206Z"/>
+  <path fill="url(#sunlit)" d="M690 466 716 440H768L790 404H826L856 318H892L914 256H1140L1160 300H1206L1226 352H1280V466H1145A116 116 0 0 0 913 466Z"/>
+  <!-- 背光的坡面和水平岩层。 -->
+  <path fill="#cf5a68" d="M690 466 716 440H726L708 466ZM768 440 790 404H802L782 440ZM826 404 856 318H870L842 404ZM892 318 914 256H930L908 318Z" opacity=".75"/>
+  <path fill="#e2675f" d="M842 404H934Q923 418 918 432H782L800 404ZM870 318H1160L1168 324H868Z" opacity=".32"/>
+  <path fill="#ffe3b0" d="M716 440H768L765 444H712ZM790 404H826L824 408H787ZM856 318H892L890 322H854ZM914 256H1140L1142 261H912ZM1160 300H1206L1208 304H1162ZM1226 352H1280V356H1228Z"/>
+  <!-- 拱腹只在背光的一侧露出厚度。 -->
+  <path fill="#95436f" d="M913 466A116 116 0 0 1 1062 354.800A126 126 0 0 0 939 466Z"/>
+  <path fill="#ffe3b0" d="M904 466A125 125 0 0 1 1154 466H1149A120 120 0 0 0 909 466Z" opacity=".7"/>
+  <path fill="url(#echo)" d="M690 466H913A116 116 0 0 0 1145 466H1280V640H1140L1120 612H936L892 560H848L812 508H740Z"/>
+  <path fill="#fff0cf" d="M727 466H1280V468H881ZM869 480H1118L920 482Z"/>
+  <path fill="url(#dusk)" d="M0 460V350H52L78 388H128L156 422H216L248 446H300L330 460Z"/>
+  <path fill="#f3a08a" d="M0 350H52L55 354H0ZM78 388H128L131 392H81ZM156 422H216L219 426H159Z"/>
+  <path fill="url(#echo)" d="M0 460H330L240 490H120L70 530H0Z"/>
 </svg>

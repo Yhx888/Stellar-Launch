@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 150" preserveAspectRatio="xMinYMax slice">
+  <defs>
+    <linearGradient id="near" x2="0" y2="1"><stop stop-color="#b27b95"/><stop offset="1" stop-color="#e3a7a3"/></linearGradient>
+    <linearGradient id="mid" x2="0" y2="1"><stop stop-color="#d09bab"/><stop offset="1" stop-color="#f2c0b0"/></linearGradient>
+    <linearGradient id="far" x2="0" y2="1"><stop stop-color="#e3b0b6"/><stop offset="1" stop-color="#fad4bc"/></linearGradient>
+  </defs>
+  <!-- 三层海岬依次褪进晨雾，近岬上留一座小塔交代距离。 -->
+  <path fill="url(#far)" d="M90 150C180 146 236 84 306 78C352 74 372 104 420 108C470 112 486 96 524 104C584 116 620 146 700 150Z"/>
+  <path fill="url(#mid)" d="M0 150V66C40 48 74 50 108 74C142 98 170 96 206 108C262 126 316 146 400 150Z"/>
+  <path fill="#ffdcb8" d="M0 66C40 48 74 50 108 74C74 54 40 53 0 71Z" opacity=".9"/>
+  <path fill="url(#near)" d="M0 150V112C30 100 58 104 84 118C122 138 170 146 236 150Z"/>
+  <path fill="#ffc79b" d="M0 112C30 100 58 104 84 118C58 107 30 104 0 116Z"/>
+  <path fill="#b27b95" d="M41 108 43 76H53L55 108ZM40 72H56V76H40ZM44 72V64H52V72ZM43 64 48 57 53 64Z"/>
+  <path fill="#ffc79b" d="M51 76H53L55 108H52.600ZM40 72H56V73.500H40Z"/>
+</svg>
