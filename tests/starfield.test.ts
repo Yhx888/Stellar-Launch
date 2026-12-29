@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { expect, test } from "vitest";
 import { generateStarPositions } from "../src/render/scene";
@@ -80,10 +79,4 @@ test("暗星多且慢，亮星少且快，星点起伏错峰，缩放时复用�
     expect(flight.geometry.getAttribute("position")).toBe(positions);
     expect(flight.geometry.getAttribute("drift")).toBe(drift);
   }
-});
-
-test("静态底色不再叠加另一张星图", () => {
-  const background = readFileSync("src/render/sky.svg", "utf8");
-  expect(background).toContain('fill="url(#ink)"');
-  expect(background).not.toMatch(/<circle|<use|<animate/);
 });

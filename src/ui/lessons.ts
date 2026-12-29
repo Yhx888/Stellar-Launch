@@ -17,7 +17,7 @@ const captions: readonly (readonly Cue[])[] = [
     [(l, guide) => l.session.sim.state.altitude >= 2_000 && !guide?.turn,
       "松手", "给转动留点余量", "松手后，俯仰角还在减小。等火箭稳下来，左箭头亮起时再向左修正。"],
     [11, "俯仰", "角度从地平线量起", "90° 是竖直向上，0° 是沿着地平线飞。现在先让俯仰角保持在 70° 左右。"],
-    [16.5, "满油门", "让速度继续增加", "看左侧的垂直速度。火箭已经倾斜，仍在快速上升，暂时不用收油。"],
+    [16.5, "满油门", "让速度继续增加", "看左侧的高度和速度。火箭已经倾斜，仍在快速上升，暂时不用收油。"],
     [22, "18 km", "准备第二次转向", "留意高度。升到 18 公里，右转键会再次亮起。"],
     [26, "18 km", "再向右转一次", "按住右键，提示消失就松开。这次转得更久，让火箭获得更多横向速度。"],
     [(l, guide) => l.session.sim.state.altitude >= 18_000 && !guide?.turn,
@@ -44,7 +44,7 @@ const captions: readonly (readonly Cue[])[] = [
   ],
   [
     [0, "近地点", "让轨道绕过地球", "近地点是轨迹最低处。继续横向加速，让它抬到地面以上 100 公里。"],
-    [4, "0.12", "看轨道有多圆", "「详细遥测」里的偏心率越小，轨道越圆。稳定入轨还需要它小于 0.12。"],
+    [4, "0.12", "看轨道有多圆", "左侧的偏心率越小，轨道越圆。稳定入轨还需要它小于 0.12。"],
     [7, "微调", "微调后提前收油", "左箭头亮时轻点左键修正。看到收油提示就按住下键，稳定入轨后松手。"],
     [l => l.session.sim.state.orbit.stable, "松手", "松开下键，看按钮", "按钮显示「关机」时按 X 停机。若油门已经归零，松手即可。"],
     [l => l.session.sim.state.orbit.stable && l.session.sim.state.throttle === 0,
@@ -98,7 +98,6 @@ export function createLessonPanel() {
       captions.forEach((_, i) => byId("lesson-" + (i+1)).setAttribute("aria-current", String(i+1 === number)));
       byId("lesson-number").textContent = "第 " + number + " / " + captions.length + " 课";
       byId("lesson-next").hidden = lesson.last;
-      byId<HTMLDetailsElement>("flight-details").open = number === 5;
     }
     const rows = captions[lesson.index]!;
     const { state: flight, mission } = lesson.session.sim;

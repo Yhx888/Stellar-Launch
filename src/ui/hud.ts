@@ -6,7 +6,7 @@ import { airData, distanceToMoonSurface, MOON, MOON_SOI_RADIUS } from "../simula
 import { landingGearTarget, moonInstruments } from "../simulation/flight";
 import {
   approachLabel, approachSpeed, formatAcceleration, formatAltitude, formatApsis, formatSignedSpeed, formatSpeed,
-  formatThrottle, lunarAltitude, missionTime, phaseName, trajectoryLabel
+  formatThrottle, lunarAltitude, lunarSpeed, missionTime, phaseName, trajectoryLabel
 } from "./format";
 import { flightGuidance, THIRD_STAGE_IGNITION_KEYS } from "./guidance";
 import { mapReadings } from "./mapReadings";
@@ -52,7 +52,7 @@ function updateLunarData(state: Frame["state"], height: number): void {
   if (!state.landed && height >= MOON_SOI_RADIUS - MOON.radius) {
     if (!panel.hidden) {
       hide(panel, true);
-      for (const id of ["lunar-height", "lunar-descent", "lunar-drift"]) write(byId(id), "");
+      for (const id of ["lunar-height", "lunar-speed", "lunar-descent", "lunar-drift"]) write(byId(id), "");
     }
     return;
   }
@@ -64,10 +64,28 @@ function updateLunarData(state: Frame["state"], height: number): void {
   write(byId("height-label"), impact ? "倾角" : "离地");
   const gap = lunarAltitude(height, true);
   write(byId("lunar-height"), impact ? (Math.abs(tilt) * 180 / Math.PI).toFixed(1) + "°" : gap);
+  // 能否软着陆只看合速，进近时先给合速。接地后标题已写明合速，这里改列分量。
+  write(byId("lunar-speed"), lunarSpeed(Math.hypot(descent, drift)));
+  attribute(byId("lunar-speed-row"), "data-spare", String(!!impact));
+  attribute(byId("descent-row"), "data-spare", String(!impact));
   write(byId("lunar-descent"), approachSpeed(descent));
   write(byId("lunar-drift"), approachSpeed(drift));
 }
 
+/** 只留下玩家此刻会据此操作的读数，其余收进详细遥测。 */
+function neededReadings({ state, phase, verticalSpeed }: Frame): string[] {
+  // 近月只看月面读数。地心高度和速度还含着月球公转，容易误读。
+  if (!byId("lunar-data").hidden) return [];
+  const rows = ["altitude-row", "speed-row"];
+  const orbiting = phase === "INSERTION" || phase === "ORBIT" || phase === "FREE_FLIGHT";
+  if (state.altitude < 100_000 && verticalSpeed < -1) rows.push("vertical-row");
+  if (orbiting || state.currentStage > 0) rows.push("apoapsis-row");
+  if (orbiting) rows.push("periapsis-row");
+  if (phase === "INSERTION") rows.push("orbit-row");
+  return rows;
+}
+
+const optionalRows = ["altitude-row", "speed-row", "vertical-row", "apoapsis-row", "periapsis-row", "orbit-row"];
 const labelKeys = ["ship", "earth", "moon", "arrival", "impact"] as const;
 
 function updateCamera(shell: HTMLElement, frame: Frame, overlay: Overlay, ap: ReturnType<Overlay["mapMarker"]>, pe: ReturnType<Overlay["mapMarker"]>) {
@@ -81,7 +99,6 @@ function updateCamera(shell: HTMLElement, frame: Frame, overlay: Overlay, ap: Re
     hide(byId("body-view"), mapMode);
     hide(byId("map-scale"), !mapMode);
     write(byId("view-name"), mapMode ? "模拟视角" : "火箭视角");
-    hide(byId("trail-legend"), mapMode);
   }
   const span = ROCKET_VIEW_METRES / view.zoom;
   const tiny = !mapMode && rocketLength(frame.state, view.height) * view.zoom < 7;
@@ -91,7 +108,7 @@ function updateCamera(shell: HTMLElement, frame: Frame, overlay: Overlay, ap: Re
   const ruler = span < 1000 ? Math.round(span) + " m"
     : Number((span / 1000).toFixed(span < 10_000 ? 2 : span < 100_000 ? 1 : 0)) + " km";
   write(byId("view-status"), mapMode ? (view.free ? "自由 · F 复位" : "全轨迹 · 可拖动")
-    : view.zoom < .01 ? "视野 " + ruler : ruler + " · " + Math.round(view.zoom*100) + "%");
+    : "视野 " + ruler);
   if (!mapMode && !changed) return;
 
   const contact = mapMode && view.burnContact;
@@ -136,7 +153,6 @@ function updateCamera(shell: HTMLElement, frame: Frame, overlay: Overlay, ap: Re
 
 export function createHud() {
   const shell = byId("game-shell");
-  const progress = document.querySelectorAll(".mission-progress i");
   const stages = document.querySelectorAll<HTMLElement>(".stage-stack li");
   const stage = byId<HTMLButtonElement>("stage-button"), gear = byId<HTMLButtonElement>("gear-button");
   const burn = byId<HTMLButtonElement>("burn-legend");
@@ -175,13 +191,14 @@ export function createHud() {
     write(byId("dynamic-pressure"), `${(state.dynamicPressure / 1_000).toFixed(1)} kPa`);
     const space = state.altitude >= 100_000;
     hide(byId("air-row"), space);
-    hide(byId("orbit-row"), !space);
-    if (space) write(byId("eccentricity"), state.orbit.eccentricity.toFixed(3));
-    else write(byId("mach"), airData(state).mach.toFixed(2));
+    write(byId("eccentricity"), space ? state.orbit.eccentricity.toFixed(3) : "--");
+    if (!space) write(byId("mach"), airData(state).mach.toFixed(2));
     write(byId("mission-clock"), missionTime(state.elapsed));
     write(byId("vehicle-mass"), `${state.mass / 1000} t`);
     const lunarHeight = distanceToMoonSurface(state.position, state.elapsed, state.gravityModel);
     updateLunarData(state, lunarHeight);
+    const needed = neededReadings(frame);
+    for (const row of optionalRows) attribute(byId(row), "data-spare", String(!needed.includes(row)));
     const transfer = overlay.mapMode && frame.transfer;
     hide(byId("transfer-data"), !transfer);
     write(byId("transfer-clock"), transfer
@@ -235,10 +252,15 @@ export function createHud() {
     hide(byId("guide-key"), !cue);
     write(byId("guide-key"), cue);
     write(byId("guide-caption"), state.landed ? "着陆报告" : autopilot ? "飞行计划" : "下一目标");
-    write(byId("guide-title"), guidance.title);
+    // 标题条已经写明自动驾驶，目标里不再重复。
+    write(byId("guide-title"), guidance.title.replace(/^自动驾驶 · /, ""));
     write(byId("guide-detail"), guidance.detail);
-    hide(byId("map-legend"), !forecast);
+    // 近景里只看得到航迹的一小截，拉远后才需要图例。
+    const close = !overlay.mapMode && span < 3500;
     hide(burn, !state.ignited || state.throttle <= 0);
+    hide(byId("map-legend"), !forecast || (close && burn.hidden));
+    hide(byId("coast-legend"), close);
+    hide(byId("trail-legend"), close || overlay.mapMode);
     if (!burn.hidden) {
       pressed(burn, !!frame.burn);
       const end = overlay.mapMode && frame.burn?.end;
@@ -277,7 +299,6 @@ export function createHud() {
       encounterLabel.style.translate = `${encounter.x}px ${encounter.y}px`;
     }
 
-    progress.forEach((item, index) => item.classList.toggle("active", index < phaseIndex));
     stages.forEach(item => {
       const stage = Number(item.dataset.stage);
       item.classList.toggle("active", stage === state.currentStage);

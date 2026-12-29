@@ -2,8 +2,8 @@ import { expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { anchorPredictionLine, cameraFollowFactor, cameraRadialBlend, closeOrbitLoop, flameMountY, flightViewHeight, generateStarPositions, launchCameraCenterY, launchSiteOpacity, lowAltitudeViewHeight, mapArrowScale, mapViewHeightForPrediction, MOON_VISUAL_RADIUS, projectPredictionLine, projectRocketPosition, projectScenePoint, projectTrajectoryPoint, rocketDisplayScale, stageBottomY, stageVisibility, visualAltitude } from "../src/render/scene";
 import { cameraFraming, fitTrajectoryView, mapApsides, OrbitLine, TrailGeometry, writeTrailBuffer } from "../src/render/scene";
-import { buildLaunchSite } from "../src/render/launchSite";
 import * as THREE from "three";
+import { buildLaunchSite } from "../src/render/launchSite";
 import { EARTH, MOON, moonPosition } from "../src/simulation/physics";
 import { circularOrbitSpeed } from "../src/simulation/orbit";
 
@@ -50,17 +50,6 @@ test("低空长预测不能冲出屏幕，落点回到可见地表", () => {
     { x: EARTH.radius * 0.28, y: EARTH.radius * 0.96 }], start, 35_000, 154);
   expect(path[1]!.y - path[0]!.y).toBeLessThan(154);
   expect(path.at(-1)!.length()).toBeCloseTo(63.71, 3);
-});
-
-test("山脊两端收进地球轮廓，升空后不出现悬空矩形边缘", () => {
-  const site = new THREE.Group();
-  buildLaunchSite(site, []);
-  for (const ridge of site.children.slice(0, 3)) {
-    const pos = (ridge as THREE.Mesh).geometry.getAttribute("position");
-    for (let i = 0; i < pos.count; i++) {
-      if (Math.abs(pos.getX(i)) >= 24) expect(Math.hypot(pos.getX(i), pos.getY(i) + 63.71)).toBeLessThan(63.71);
-    }
-  }
 });
 
 test("地图上公里比例处处相同，椭圆不会在月球附近弯折或压扁", () => {

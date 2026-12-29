@@ -8,7 +8,6 @@ import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physi
 import { trajectory } from "../src/simulation/transfer";
 import type { Motion } from "../src/simulation/types";
 import { mapReadings } from "../src/ui/mapReadings";
-import { flightGuidance } from "../src/ui/guidance";
 import { escaping, lunarDeparture, lunarImpact, returning } from "./flight-cases";
 
 function flight(motion: Motion) {
@@ -62,15 +61,12 @@ test("地心轨道速度方向取速度矢量，不受箭体姿态影响，闭�
 });
 
 test.each([[18.1624, "18.16"], [18.0032, ">18.00"], [17.991, "17.99"]] as const)(
-  "触月前一帧的地图与驾驶指引均保留离地余量和接地限速附近的合速 %s", (speed, expected) => {
+  "触月前一帧的地图保留离地余量和接地限速附近的合速 %s", (speed, expected) => {
     const state = nearMoon(.174, Math.sqrt(speed*speed - 9));
     const label = expected + " m/s";
     const reading = mapReadings(state);
     expect(reading.speedLabel).toBe(label);
     expect(reading.moon.label).toBe("月球 · 0.17 m · " + label);
-    const guide = flightGuidance(state, "FREE_FLIGHT", false);
-    expect(guide.detail).toContain("0.17 m");
-    expect(guide.detail).toContain(label);
   });
 
 test("近月随动时显示月面相对速度，触月时间仍是实际仿真时差", () => {

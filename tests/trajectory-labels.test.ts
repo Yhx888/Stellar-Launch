@@ -14,6 +14,7 @@ vi.mock("three", async original => ({
   WebGLRenderer: class {
     domElement = { get clientWidth() { reads++; return width; }, get clientHeight() { reads++; return height; } };
     setClearColor() {}
+    setRenderTarget() {}
     setPixelRatio() {}
     setSize() {}
     compile() {}

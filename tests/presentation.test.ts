@@ -252,7 +252,7 @@ describe("界面数据", () => {
     expect(guide.title).toContain("进近");
   });
 
-  test("自动驾驶告诉玩家下一次分离的高度，近月时显示相对月面的距离与速度", () => {
+  test("自动驾驶告诉玩家下一次分离的高度，近月提示不复述面板上已有的距离与速度", () => {
     const base = createInitialFlightState(rocketConfig);
     expect(flightGuidance(base, "ASCENT", true, "ASCENT").detail).toContain("35 km");
     expect(flightGuidance({ ...base, currentStage: 1 }, "STAGE_1", true, "ASCENT").detail).toContain("105 km");
@@ -261,8 +261,8 @@ describe("界面数据", () => {
     const state = { ...base, position: { x: moon.x + MOON.radius + 80, y: moon.y }, velocity: { x: v.x - 4, y: v.y } };
     for (const auto of [true, false]) {
       const guide = flightGuidance(state, "FREE_FLIGHT", auto, "DESCENT");
-      expect(guide.detail).toContain("80 m");
-      expect(guide.detail).toContain("4 m/s");
+      expect(guide.detail).not.toMatch(/80 m|相对速度/);
+      expect(guide.detail.length).toBeGreaterThan(0);
     }
   });
 });
