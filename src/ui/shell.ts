@@ -22,6 +22,8 @@ const notices: Record<Exclude<GameEvent, "ignited" | "restarted" | "guide">, [st
   speedLocked: ["稳定入轨后可调整时间倍率"]
 };
 
+const shouts: Partial<Record<GameEvent, string>> = { ignited: "轰", separated: "咔", landed: "稳" };
+
 export function createShell(unlocked: boolean) {
   const notice = byId("notice");
   const gate = byId("launch-gate");
@@ -32,6 +34,15 @@ export function createShell(unlocked: boolean) {
   const pause = byId("pause-button");
   byId("orbit-button").hidden = !unlocked;
   let timer: number | undefined;
+
+  const burst = byId("shout");
+  function shout(word: string): void {
+    burst.classList.toggle("show", false);
+    // 读一次布局，连续两次事件也能从头播放。
+    void burst.offsetWidth;
+    burst.textContent = word;
+    burst.classList.toggle("show", true);
+  }
 
   function dismiss(): void {
     window.clearTimeout(timer);
@@ -48,6 +59,8 @@ export function createShell(unlocked: boolean) {
   }
 
   function report(event: GameEvent, stageName: string, atPad = false, impact?: FlightState["contact"]): void {
+    const word = event === "recovered" && impact ? "砰" : shouts[event];
+    if (word) shout(word);
     if (event === "orbit") byId("orbit-button").hidden = false;
     if (event === "restarted" || event === "guide") {
       if (event === "restarted") returnFocus = null;

@@ -24,6 +24,7 @@ vi.mock("three", async original => ({
     info = { render: { frame: 0, triangles: 1 }, memory: { geometries: 0 } };
     getContext() { return { isContextLost: () => false }; }
     setClearColor() {}
+    setRenderTarget() {}
     setPixelRatio() {}
     setSize() {}
     compile() {}
@@ -533,7 +534,7 @@ test("低轨绕过月球下方时，相邻物理帧的地平线不会翻转", ()
   expect(Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)))).toBeLessThan(.001);
 });
 
-test("远离发射港逆推再入时，真实地平线仍在画面内，港口倒影不遮天", () => {
+test("远离发射港逆推再入时，脚下是实际经度处的地面，不出现发射港", () => {
   const { sim, draw } = flight();
   sim.enterFreeFlight();
   const advance = (frames: number) => { for (let i = 0; i < frames; i++) sim.update(.1); };
@@ -556,11 +557,8 @@ test("远离发射港逆推再入时，真实地平线仍在画面内，港口�
   expect(sim.state.altitude).toBeLessThan(150);
   expect(sim.state.position.x).toBeGreaterThan(2_000_000);
   draw();
-  const earth = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.CircleGeometry
-    && o.geometry.parameters.radius === EARTH_RADIUS);
-  expect(earth?.visible).toBe(true);
-  expect(world.getObjectByName("镜海")!.visible).toBe(false);
-  expect(world.getObjectByName("倒影星屑")!.visible).toBe(false);
+  expect(world.getObjectByName("海上发射港")!.parent!.visible).toBe(false);
+  expect(world.getObjectByName("云层")!.visible).toBe(false);
   const gap = Math.hypot(camera.position.x, camera.position.y) - EARTH_RADIUS;
   expect(Math.abs(gap)).toBeLessThan(camera.top);
 });

@@ -1,7 +1,10 @@
 import * as THREE from "three";
-import { buildLaunchSite, PIER_HEIGHT } from "./launchSite";
+import { buildLaunchSite, DECK, flatShadow, PIER_HEIGHT } from "./launchSite";
 import { planet } from "./planet";
-import { buildTide } from "./tide";
+import { buildClouds, buildPlume } from "./clouds";
+import { buildMoonSite } from "./moonSite";
+import { ComicStage, EYE_LIFT, type Backdrop } from "./comic";
+import { asSolid, LIGHT, shadowMaterial, toonMesh } from "./toon";
 import { buildStarfield } from "./starfield";
 import { CameraMotion, type CameraViewport } from "./cameraMotion";
 import { engineFlame, landingGear, lunarOutlines, mapPointer, nozzle, rocketSection } from "./rocket";
@@ -13,7 +16,7 @@ import { poweredTrajectory, trajectoryFrame } from "./trajectory";
 import type { Trajectory } from "../simulation/transfer";
 import {
   EARTH_RADIUS, MAP_SCALE, MODEL_SCALE, PRINT_UNIT, ROCKET_VIEW_HEIGHT, STAGE_HEIGHTS, STAGE_GAP,
-  daylightOpacity, flameMountY, labelFits, launchSiteOpacity, mapApsides, LunarCameraRoll, mapArrowScale,
+  daylightOpacity, flameMountY, labelFits, mapApsides, LunarCameraRoll, mapArrowScale,
   mapHeight, rocketLength, rocketPose, rocketVisualCenterY, scaleBar, stageBottomY
 } from "./framing";
 import { launchCameraCenterY, projectScenePoint } from "./projection";
@@ -67,7 +70,13 @@ export class FlightScene {
   lessonMode = false;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly updateTide = buildTide(this.scene, 140);
+  private readonly comic = new ComicStage();
+  private readonly calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  private readonly clouds = buildClouds();
+  private readonly plume = buildPlume();
+  private readonly moonSite = buildMoonSite();
+  private readonly shadow = new THREE.Group();
+  private readonly townShadow: THREE.Mesh;
   private readonly camera: THREE.OrthographicCamera;
   private readonly lunarRoll = new LunarCameraRoll();
   private follow = 0;
@@ -81,8 +90,8 @@ export class FlightScene {
   private readonly updateSite = buildLaunchSite(this.launchSite, this.launchMaterials);
   private readonly sections: ReturnType<typeof rocketSection>[];
   private readonly outlines: Vector2[][];
-  private readonly spent: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private readonly earlier: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly spent: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly earlier: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   // 为 64 倍速飞完一圈后重新入镜的旧弧段保留足够分辨率。
   private readonly trail = new TrailLine(2048);
   private readonly incoming = new OrbitLine(0xb9cedc, 0.8);
@@ -101,10 +110,8 @@ export class FlightScene {
   private labelPlacement: Partial<Record<"ap" | "pe", Vector2 & { labelOffset: number; labelDy: number }>> = {};
   private readonly stageMeshes: THREE.Object3D[] = [];
   private readonly updateStars = buildStarfield(this.scene, generateStarPositions());
-  private readonly earthDisc = planet(EARTH_RADIUS, false, () => this.mapMode);
-  private readonly moonDisc = planet(MOON.radius * MAP_SCALE, true, () => this.mapMode,
-    () => this.rocketZoom * rocketLength({currentStage:2}, this.height) / 112,
-    () => this.gear.footprint);
+  private readonly earthDisc = planet(EARTH_RADIUS, false);
+  private readonly moonDisc = planet(MOON.radius * MAP_SCALE, true);
   private readonly air = new THREE.Mesh(
     // 辉光按像素到球心的距离计算，径向不需要再切十六圈。
     new THREE.RingGeometry(EARTH_RADIUS, EARTH_RADIUS + 3, 4096, 1),
@@ -116,7 +123,7 @@ export class FlightScene {
         void main(){
           float h=max(0.,length(p)-${EARTH_RADIUS});
           float haze=1.-smoothstep(0.,width,h);
-          gl_FragColor=vec4(.66,.94,1.,haze*.32*opacity);
+          gl_FragColor=vec4(mix(vec3(.74,.62,.96),vec3(.72,.95,1.),haze),haze*.42*opacity);
         }`
     })
   );
@@ -142,6 +149,7 @@ export class FlightScene {
   private extension?: { tip: THREE.Vector3; direction: number };
   private burnExtension?: { tip: THREE.Vector3; direction: number };
   private lastRenderTime = 0;
+  private frames = 0;
   private legendTone = -1;
   private readonly displayedPrediction: THREE.Vector3[] = [];
   mapMode = false;
@@ -163,8 +171,12 @@ export class FlightScene {
     this.scene.add(this.earthDisc, this.moonDisc, this.air);
     this.encounter.visible = this.encounterAhead;
     this.scene.add(this.encounter);
-    this.launchSite.position.y = EARTH_RADIUS;
-    this.scene.add(this.launchSite);
+    for (const group of [this.launchSite, this.clouds.group, this.plume.mesh]) {
+      group.position.y = EARTH_RADIUS;
+      group.scale.setScalar(MODEL_SCALE);
+      this.scene.add(group);
+    }
+    this.scene.add(this.moonSite.group);
     this.sections = config.stages.map(rocketSection);
     this.outlines = lunarOutlines(this.sections);
     this.sections.forEach((piece, i) => {
@@ -177,22 +189,38 @@ export class FlightScene {
     this.gear.position.y = stageBottomY(2);
     this.rocket.add(this.flame, this.gear, this.nozzle);
     const spent = this.sections[0]!;
-    this.spent = new THREE.Mesh(spent.geometry, spent.material.clone());
-    this.spent.name = "分离级段";
-    this.spent.material.transparent = true;
-    this.spent.material.depthWrite = false;
-    this.spent.renderOrder = 1;
+    this.spent = toonMesh("分离级段", spent.geometry, spent.material.clone());
     this.spent.visible = this.mapArrow.visible = false;
-    this.earlier = this.spent.clone();
-    this.earlier.material = this.spent.material.clone();
-    this.earlier.name = "先前分离级段";
+    this.earlier = toonMesh("先前分离级段", spent.geometry, spent.material.clone());
+    this.earlier.visible = false;
     this.scene.add(this.rocket, this.spent, this.earlier, this.mapArrow);
+    // 投影复用箭体和建筑的网格，只把顶点沿日光压到地面。
+    const shade = shadowMaterial();
+    this.sections.forEach((piece, i) => {
+      const part = asSolid(new THREE.Mesh(piece.geometry, shade), "箭影");
+      part.position.y = stageBottomY(i);
+      this.shadow.add(part);
+    });
+    const struts = this.gear.children[0] as THREE.InstancedMesh;
+    const legs = asSolid(new THREE.InstancedMesh(struts.geometry, shade, struts.count), "腿影");
+    legs.instanceMatrix = struts.instanceMatrix;
+    legs.position.y = stageBottomY(2);
+    this.shadow.add(legs);
+    this.shadow.matrixAutoUpdate = false;
+    this.scene.add(this.shadow);
+    const town = this.launchSite.getObjectByName("港口建筑") as THREE.Mesh;
+    this.townShadow = asSolid(new THREE.Mesh(town.geometry, shadowMaterial(DECK)), "建筑投影");
+    this.townShadow.matrixAutoUpdate = false;
+    flatShadow(LIGHT, .025, this.townShadow.matrix);
+    this.launchSite.add(this.townShadow);
     this.scene.add(this.trail);
     this.prediction.position.z = 0.2;
     this.burnLine.position.z = 0.1;
     this.scene.add(this.incoming, this.prediction, this.burnLine);
     // 场景完整后一次提交，首次点火和切图时无需再为隐藏的材质创建着色程序。
     this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.scene, this.comic.camera);
+    this.renderer.compile(this.comic.scene, this.comic.camera);
     this.resize();
   }
 
@@ -239,10 +267,10 @@ export class FlightScene {
       mesh.geometry = this.sections[part.index]!.geometry;
       mesh.material.opacity = 1 - THREE.MathUtils.smoothstep(age, 2.4, SEPARATION_SECONDS);
       mesh.rotation.z = part.angle - Math.PI / 2;
-      mesh.scale.set(scale, scale, 1);
+      mesh.scale.setScalar(scale);
       mesh.position.set(
         this.cameraCenter.x - dx - base * Math.cos(part.angle),
-        this.cameraCenter.y - dy - base * Math.sin(part.angle), 1.6
+        this.cameraCenter.y - dy - base * Math.sin(part.angle), 0
       );
       // 连续点火的前几帧，喷流止于分离面的上沿。横向错开后恢复完整尾焰。
       const ax = Math.cos(state.angle), ay = Math.sin(state.angle);
@@ -278,24 +306,22 @@ export class FlightScene {
     this.flame.visible = state.ignited && state.throttle > 0 && !state.crashed;
     const ignition = Math.min(1, Math.sqrt(state.throttle / .06));
     this.flame.scale.y = .35 * ignition + state.throttle * (.75 + Math.sin(elapsed * 36) * .08);
-    this.flame.scale.x = (1 - state.currentStage * .15) * (.4 + .6 * ignition);
+    this.flame.scale.x = this.flame.scale.z = (1 - state.currentStage * .15) * (.4 + .6 * ignition);
     const span = ROCKET_VIEW_HEIGHT / this.rocketZoom / MAP_SCALE;
-    // 拉远时只淡出近岸插画和大气底色。天体与真实航迹始终使用同一个正交投影。
+    // 拉远到公里以上时，立体场景让位给等比例的整颗天体，航迹始终使用同一个正交投影。
     const local = preview ? 1 : 1 - THREE.MathUtils.smoothstep(span, 650, 3500);
     const sky = this.mapMode ? 0 : daylightOpacity(state.altitude, span);
-    // 港口只在出发海域。异地再入时保留实际经度处的球面，不能让发射点水线遮住天空。
-    const coast = this.mapMode || y <= 0 ? 0 : local * (1 - THREE.MathUtils.smoothstep(Math.abs(x)/MAP_SCALE, 750, 2400));
-    // 桥和近水一起离场。镜头拉远后再显露远岸，避免旧水线从屏幕下缘倒退回来。
-    const siteOpacity = coast * launchSiteOpacity(state.altitude) * (1 - THREE.MathUtils.smoothstep(state.altitude, 240, 390));
-    const bay = coast * (1 - THREE.MathUtils.smoothstep(state.altitude, 850, 2_050));
+    // 港口只在出发海域，异地再入时脚下是实际经度处的海陆。
+    const coast = this.mapMode || y <= 0 ? 0 : local * (1 - THREE.MathUtils.smoothstep(Math.abs(x)/MAP_SCALE, 9_000, 14_000));
+    const siteOpacity = coast * (1 - THREE.MathUtils.smoothstep(state.altitude, 5_000, 9_000));
     const shell = this.renderer.domElement.parentElement;
-    shell?.style.setProperty("--sky", sky.toFixed(3));
-    shell?.style.setProperty("--bay", bay.toFixed(3));
-    shell?.style.setProperty("--port-opacity", siteOpacity.toFixed(3));
-    this.earthDisc.visible = bay < 1;
-    this.earthDisc.material.uniforms.opacity!.value = 1 - bay;
-    this.air.material.uniforms.opacity!.value = 1 - bay;
-    this.updateStars(this.width, this.height, this.pixelRatio, elapsed, sky, this.mapMode, preview);
+    // 立体地面和地图圆盘只在缩放途中短暂交叠。
+    const disc = this.mapMode ? 1 : 1 - local;
+    this.earthDisc.visible = this.moonDisc.visible = disc > 0;
+    this.earthDisc.material.uniforms.opacity!.value = disc;
+    this.moonDisc.material.uniforms.opacity!.value = disc;
+    this.air.material.uniforms.opacity!.value = disc;
+    this.updateStars(this.width, this.height, this.pixelRatio, elapsed, this.mapMode ? sky : 1, this.mapMode, preview);
     this.launchSite.visible = siteOpacity > 0;
     const lifting = this.launchSite.visible && state.currentStage === 0 && this.flame.visible && state.prevRadialVel > 0;
     for (const material of this.launchMaterials) material.opacity = siteOpacity;
@@ -322,7 +348,7 @@ export class FlightScene {
       shell?.style.setProperty("--path-ink", "#" + path.getHexString());
       shell?.style.setProperty("--burn-ink", "#" + thrust.getHexString());
       shell?.style.setProperty("--trail-ink", "#" + trail.getHexString());
-      shell?.style.setProperty("--swatch", bright > .74 ? "#e0eee7" : "#132639");
+      shell?.style.setProperty("--swatch", bright > .74 ? "#fff8e4" : "#1a2052");
     }
 
     // 只在近景减弱很久以后再折返入镜的分支，收拢视线。完整地图保留全部线段的对比度。
@@ -378,8 +404,6 @@ export class FlightScene {
     this.renderedFrame = input;
 
     const { width, height } = this;
-    const aspect = width / height;
-    let coastLine = 0;
     if (this.mapMode) {
       const fitting = this.motion.fitting;
       const range = !fitting && this.manualMap ? this.manualMap.range : mapHeight(state, anchor, this.displayedPrediction,
@@ -410,41 +434,12 @@ export class FlightScene {
         this.gear.visible ? this.gear.points.array : undefined);
       const { padUnit, scale } = pose;
       this.viewHeight = pose.viewHeight / this.rocketZoom;
-      this.launchSite.scale.set(padUnit, padUnit, 1);
+      this.launchSite.scale.setScalar(padUnit);
       this.flame.scale.y = Math.min(this.flame.scale.y, pose.maxFlame);
       this.cameraCenter.set(pose.x, pose.y);
-      this.rocket.position.set(pose.originX, pose.originY, 2.1);
+      this.rocket.position.set(pose.originX, pose.originY, 0);
       this.rocket.rotation.z = state.angle - Math.PI / 2;
-      this.rocket.scale.set(scale, scale, THREE.MathUtils.clamp(scale, 0.02, 12));
-      if (preview) {
-        // 首页把台基放在水面上方。实际驾驶始终使用 rocketPose 的几何中心。
-        this.viewHeight = padUnit * PRINT_UNIT * Math.max(900, 1390 / aspect);
-        const level = EARTH_RADIUS - PIER_HEIGHT * padUnit;
-        this.cameraCenter.set((.5 - 974/1440) * this.viewHeight * aspect, level + (575/900 - .5) * this.viewHeight);
-      }
-      if (bay > 0) {
-        // 水线和日轮取自与单拱一致的侧视投影。驾驶时日轮退向远方，让箭体始终清楚可见。
-        const horizon = .5 + (this.cameraCenter.y - EARTH_RADIUS) / this.viewHeight;
-        const pier = PIER_HEIGHT * padUnit / this.viewHeight;
-        coastLine = horizon + pier;
-        shell?.style.setProperty("--coast-scale", (horizon / .59).toFixed(5));
-        shell?.style.setProperty("--pier-depth", pier.toFixed(5));
-        const drop = -Math.expm1(-state.altitude / 640);
-        const radius = preview ? 269 * padUnit * PRINT_UNIT * height / this.viewHeight : .304 * height * this.rocketZoom;
-        const px = preview ? 974/1440 * width : width/2;
-        const py = preview ? coastLine * height - 217/269 * radius : (.5 + (-.083 + .31*drop)*this.rocketZoom) * height;
-        shell?.style.setProperty("--sun-x", px.toFixed(3) + "px");
-        shell?.style.setProperty("--sun-y", py.toFixed(3) + "px");
-        shell?.style.setProperty("--sun-radius", radius.toFixed(3) + "px");
-        shell?.style.setProperty("--shore-drop", drop.toFixed(4));
-      }
-      if (sky > 0) {
-        // 云层视差只取决于高度与实际水平位移，暂停和恢复不会改变同一位置的构图。
-        const rise = Math.log1p(Math.max(0, state.altitude) / 1250);
-        const shift = -.23 * Math.tanh(x * 2 / pose.viewHeight);
-        shell?.style.setProperty("--cloud-rise", rise.toFixed(4));
-        shell?.style.setProperty("--cloud-shift", shift.toFixed(4));
-      }
+      this.rocket.scale.setScalar(scale);
       this.rocket.visible = true;
       this.mapArrow.visible = false;
     }
@@ -461,31 +456,86 @@ export class FlightScene {
     // 末段在同一个二维平面里逐渐转到当地水平。地图保持地心惯性方向。
     const roll = this.lunarRoll.update(tilt,clearance);
     this.camera.rotation.z = this.mapMode ? 0 : roll;
-    const horizon = clearance < state.altitude
-      ? .5 + (Math.hypot(this.cameraCenter.x-moonVisual.x,this.cameraCenter.y-moonVisual.y)-lunarRadius) / this.viewHeight
-      : coastLine;
-    const arch = this.mapMode ? 0 : local * (1 - THREE.MathUtils.smoothstep(clearance, 230, 550));
-    shell?.style.setProperty("--lunar-arch", String(arch));
-    if (arch > 0) {
-      // 月岩图中脚下地平线在 416 / 720 处，低矮的屏幕也要让两侧峡谷延伸至底边。
-      const artHeight = Math.max(height / 2 - 56, height * (1 - horizon)) * 720 / 304;
-      shell?.style.setProperty("--arch-height", artHeight.toFixed(2) + "px");
-      shell?.style.setProperty("--arch-top", (height * horizon - artHeight * 416 / 720).toFixed(2) + "px");
-    }
-    const unit = PRINT_UNIT * this.launchSite.scale.x * height / this.viewHeight;
-    this.updateTide(width, height, this.pixelRatio, horizon, state.altitude, clearance, this.mapMode, preview, unit, coast, local);
     this.moonDisc.material.uniforms.extent!.value = this.viewHeight / lunarRadius;
-    const lander = this.moonDisc.material.uniforms.lander!.value as THREE.Vector2;
-    if (this.mapMode) lander.set(2, 2);
-    else lander.set((x - moonVisual.x) / lunarRadius, (y - moonVisual.y) / lunarRadius);
-    this.air.visible = bay < 1 && state.altitude * MAP_SCALE < 2 * this.viewHeight && this.viewHeight >= .02*EARTH_RADIUS;
+    this.air.visible = disc > 0 && state.altitude * MAP_SCALE < 2 * this.viewHeight && this.viewHeight >= .02*EARTH_RADIUS;
     this.air.material.uniforms.width!.value = Math.min(.66, this.viewHeight * .034);
     // 辅助圆弧的弦长比飞船大几个数量级，不让远景用的折线落入米级近景。
-    this.referenceArcs.visible = !this.mapMode && this.viewHeight > 1.3 && this.viewHeight < 60 && bay === 0;
+    this.referenceArcs.visible = !this.mapMode && this.viewHeight > 1.3 && this.viewHeight < 60;
     this.moonOrbit.visible = this.mapMode || this.viewHeight > 44;
     this.encounter.visible = this.encounterAhead && (this.mapMode || this.viewHeight > 14);
     this.updateCameraBounds();
+    this.drawSolids(state, { sky, local: this.mapMode ? 0 : local, coast, clearance, moon: moonVisual, elapsed, preview });
+    // 墨线画面已写好深度。轨迹从箭体和烟团后面穿过，又压在远景之上。
+    this.renderer.autoClear = false;
     this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = true;
+    this.frames++;
+  }
+
+  /** 摆好云、尾烟、月面与投影，再由透视镜头画出立体场景。 */
+  private drawSolids(state: FlightState, scene: {
+    sky: number; local: number; coast: number; clearance: number; moon: THREE.Vector3; elapsed: number; preview: boolean;
+  }) {
+    const { local, coast, clearance, moon, preview } = scene;
+    const lunar = clearance < state.altitude && !preview;
+    const { x, y } = this.cameraCenter;
+    const pier = PIER_HEIGHT * MODEL_SCALE * (1 - THREE.MathUtils.smoothstep(Math.abs(x)/MAP_SCALE, 9_000, 14_000));
+    const surface = lunar ? MOON.radius * MAP_SCALE : EARTH_RADIUS - pier;
+    const dx = lunar ? x-moon.x : x, dy = lunar ? y-moon.y : y;
+    const distance = Math.hypot(dx, dy) || 1;
+    const up = new THREE.Vector2(dx/distance, dy/distance);
+    const longitude = Math.atan2(dx, dy);
+
+    this.clouds.update(x / MODEL_SCALE, Math.max(0, state.altitude), lunar ? 0 : coast * (scene.sky > 0 ? 1 : 0));
+    const axis = this.rocket.rotation.z + Math.PI/2;
+    const bottom = stageBottomY(state.currentStage) * this.rocket.scale.x;
+    this.plume.update((this.rocket.position.x + Math.cos(axis)*bottom) / MODEL_SCALE,
+      (this.rocket.position.y + Math.sin(axis)*bottom - EARTH_RADIUS) / MODEL_SCALE,
+      state.elapsed, !this.mapMode && this.flame.visible, state.altitude, lunar || preview ? 0 : coast);
+
+    const ground = this.moonSite.group;
+    if (lunar) {
+      ground.position.set(moon.x + up.x*surface, moon.y + up.y*surface, 0);
+      ground.rotation.z = -longitude;
+      ground.scale.setScalar(MODEL_SCALE);
+      this.moonSite.update(longitude * surface / MODEL_SCALE, clearance, local);
+    } else ground.visible = false;
+
+    const plane = lunar ? ground : this.launchSite;
+    const height = lunar ? clearance : state.altitude;
+    this.shadow.visible = !this.mapMode && height < 260 && (lunar ? local > 0 : this.launchSite.visible);
+    if (this.shadow.visible) {
+      this.rocket.updateMatrix();
+      plane.updateMatrix();
+      this.shadow.matrix.copy(plane.matrix).multiply(flatShadow(LIGHT, .03))
+        .multiply(new THREE.Matrix4().copy(plane.matrix).invert()).multiply(this.rocket.matrix);
+      this.shadow.matrixWorldNeedsUpdate = true;
+      this.shadow.children.forEach((part, i) => { part.visible = i < 3 ? i >= state.currentStage : this.gear.visible; });
+    }
+
+    const speed = Math.hypot(state.velocity.x, state.velocity.y) || 1;
+    const away = lunar ? Math.hypot(moon.x, moon.y) : Math.hypot(x-moon.x, y-moon.y);
+    const other = lunar ? EARTH_RADIUS : MOON.radius * MAP_SCALE;
+    const view: Backdrop = {
+      width: this.width, height: this.height, ratio: this.pixelRatio,
+      range: this.viewHeight, center: this.cameraCenter, roll: this.camera.rotation.z,
+      up, ground: distance - surface + EYE_LIFT*this.viewHeight, radius: surface, lunar, longitude,
+      sky: lunar ? 0 : scene.sky, local, map: this.mapMode, elapsed: scene.elapsed,
+      companion: lunar ? 1 : THREE.MathUtils.smoothstep(clearance, 5_000_000, 9_000_000),
+      companionRadius: Math.min(.36, other / Math.sqrt(Math.max(other*other, away*away - other*other))),
+      wind: new THREE.Vector3(state.velocity.x/speed, state.velocity.y/speed,
+        lunar || state.crashed || this.calm?.matches ? 0 : local * THREE.MathUtils.smoothstep(state.dynamicPressure, 3_000, 26_000)),
+      travelled: state.elapsed * 2.4 % 4096
+    };
+    if (preview) {
+      const at = (a: number, b: number, c: number) => new THREE.Vector3(a, EARTH_RADIUS/MODEL_SCALE + b, c).multiplyScalar(MODEL_SCALE);
+      const aspect = this.width / this.height;
+      view.hero = { position: at(-5.2, .85, 10.4), target: at(.55, 4.5, -.4), fov: 50, shift: -.42 * Math.min(1, aspect/1.6), lift: .02 };
+      view.up.set(0, 1);
+      view.ground = view.hero.position.y - surface;
+      view.longitude = 0;
+    }
+    this.comic.render(this.renderer, this.scene, view);
   }
 
   resize = (): void => {
@@ -702,6 +752,7 @@ export class FlightScene {
     this.motion.reset();
     this.trail.source.reset();
     this.trail.sync();
+    this.plume.reset();
     this.displayedPrediction.length = 0;
     this.renderedFrame = undefined;
     this.extension = this.burnExtension = undefined;
@@ -750,8 +801,8 @@ export class FlightScene {
     ) : 0;
     const { render, memory } = this.renderer.info;
     return {
-      frame: render.frame, geometries: memory.geometries,
-      loss: this.renderer.getContext().isContextLost() || render.triangles === 0,
+      frame: this.frames, geometries: memory.geometries,
+      loss: this.renderer.getContext().isContextLost() || render.triangles === 0 && !this.frames,
       stale: state !== this.renderedFrame?.state,
       missing: active && (!this.prediction.visible || !Number.isFinite(error)),
       pathError: Number.isFinite(error) ? error * height / this.viewHeight : 0,
@@ -771,6 +822,7 @@ export class FlightScene {
       }
     });
     for (const resource of resources) resource.dispose();
+    this.comic.dispose();
     this.scene.clear();
     this.renderer.dispose();
   }

@@ -3,7 +3,6 @@ import { expect, test, vi } from "vitest";
 import config from "../src/data/rocket.json";
 import { landingGear, lunarOutlines, rocketSection } from "../src/render/rocket";
 import { MAP_SCALE, PRINT_UNIT, rocketPose, rocketVisualCenterY, stageBottomY } from "../src/render/framing";
-import { planet } from "../src/render/planet";
 import { FlightScene } from "../src/render/scene";
 import { createInitialFlightState } from "../src/simulation/flight";
 import { EARTH, MOON, moonPosition } from "../src/simulation/physics";
@@ -16,6 +15,7 @@ vi.mock("three", async original => ({
   WebGLRenderer: class {
     domElement = { clientWidth: 1280, clientHeight: 720 };
     setClearColor() {}
+    setRenderTarget() {}
     setSize() {}
     setPixelRatio() {}
     compile() {}
@@ -205,30 +205,31 @@ test("两只脚垫沿用支杆金色和横撑朱砂色，脚底在夜空和月�
   }
 });
 
-test("接触阴影随脚垫展开增长，收起后只覆盖喷口和舱体宽度", () => {
+test("画面上的立体支腿与接地计算共用端点，第三条腿落在箭体背后", () => {
   const gear = landingGear();
-  const moon = planet(MOON.radius * MAP_SCALE, true, () => false, () => 1, () => gear.footprint);
-  const renderer = { getSize: (v: THREE.Vector2) => v.set(1280, 720) } as THREE.WebGLRenderer;
-  const { uniforms } = moon.material;
+  const struts = gear.children[0] as THREE.InstancedMesh;
+  const matrix = new THREE.Matrix4(), end = new THREE.Vector3();
   try {
-    uniforms.extent!.value = .00034;
-    for (const t of [0, .33, .7, 1, 0]) {
+    for (const t of [.33, .7, 1]) {
       gear.setExtension(t);
-      moon.onBeforeRender(renderer, new THREE.Scene(), new THREE.OrthographicCamera(),
-        moon.geometry, moon.material, new THREE.Group());
-      const radius = uniforms.footprint!.value * 720;
-      const bounds = new THREE.Box3().setFromObject(gear);
-      const span = Math.max(19 * PRINT_UNIT, bounds.max.x) * px;
-      expect(radius).toBeGreaterThanOrEqual(span);
-      expect(radius).toBeLessThan(span * 1.2);
+      const points = gear.geometry.getAttribute("position");
+      for (let leg = 0; leg < 2; leg++) for (let part = 0; part < 2; part++) {
+        struts.getMatrixAt(4*leg + part, matrix);
+        const k = 4*(4*leg + part);
+        const ends = [[0, 3], [1, 2]].map(([a, b]) => [(points.getX(k+a!)+points.getX(k+b!))/2, (points.getY(k+a!)+points.getY(k+b!))/2]);
+        for (const [i, y] of [[0, -.5], [1, .5]] as const) {
+          end.set(0, y, 0).applyMatrix4(matrix);
+          expect(end.x).toBeCloseTo(ends[i]![0]!, 5);
+          expect(end.y).toBeCloseTo(ends[i]![1]!, 5);
+          expect(end.z).toBeCloseTo(0, 6);
+        }
+      }
+      struts.getMatrixAt(8, matrix);
+      expect(end.set(0, .5, 0).applyMatrix4(matrix).z).toBeLessThan(0);
     }
   } finally {
-    moon.traverse(part => {
-      if (part instanceof THREE.Mesh) {
-        part.geometry.dispose();
-        part.material.dispose();
-      }
-    });
+    struts.geometry.dispose();
+    (struts.material as THREE.Material).dispose();
     gear.geometry.dispose();
     gear.material.dispose();
   }

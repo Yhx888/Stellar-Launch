@@ -1,117 +1,98 @@
-import { Vector3 } from "three";
-
-// 自南向北记录纵坐标和每一层的西、东岸。手绘轮廓以圆盘半径的百分之一为单位。
-export const landmasses = [
-  [
-    [-7, -31, -23], [0, -39, -34], [12, -53, -46], [20, -62, -42], [24, -67, -33],
-    [36, -76, -27], [39, -81, -16], [51, -83, -24], [64, -94, -19], [83, -52, -37]
-  ],
-  [
-    [-78, -22, -19], [-73, -24, -21], [-58, -27, -16], [-44, -31, -13], [-35, -43, 2],
-    [-26, -41, 7], [-22, -39, 9], [-16, -38, -3], [-8, -34, -12], [-3, -29, -19]
-  ],
-  [
-    [28, 22, 38], [33, 14, 42], [38, 21, 78], [43, 34, 110], [48, 28, 97],
-    [51, 37, 104], [59, 37, 93], [63, 50, 112], [77, 41, 86], [83, 55, 66]
-  ],
-  [
-    [-51, 51, 56], [-39, 46, 64], [-27, 42, 63], [-21, 43, 71], [-8, 42, 83],
-    [-4, 27, 79], [4, 16, 78], [11, 21, 68], [18, 26, 63], [24, 37, 46]
-  ],
-  [
-    [54, -1, 4], [58, -4, 8], [67, -7, 14], [72, -13, 15], [75, -17, 19],
-    [81, -15, 18], [85, -12, 21], [90, -8, 20], [92, -1, 16], [95, 7, 11]
-  ]
-] as const;
-
-const coast = landmasses.map(rows => {
-  const vertices = rows.map(row => `vec3(${row.join(",")})`);
-  return `paperLand(100.*p,vec3[${rows.length}](${vertices.join(",")}))`;
-}).reduce((a, b) => `max(${a},${b})`);
-
-// 盆地按月盘半径归一化。最宽的一处叠在浅色月海上。
-export const moonSeaReach = 1.79;
-export const moonBasins = [
-  new Vector3(-0.4, 0.256, 0.215), new Vector3(0.083, 0.604, 0.061),
-  new Vector3(0.498, 0.414, 0.094), new Vector3(0.365, -0.33, 0.154),
-  new Vector3(0.195, -0.533, 0.045), new Vector3(-0.44, -0.267, 0.086)
-];
-
-// 地图与水面倒影共享图案。输入是圆盘局部坐标，输出为 0–1 的 sRGB 颜色，裁切由调用方负责。
+/**
+ * 地月的固有色。输入是天体坐标系里的单位方向，近景地面、地图圆盘和天上的伴星取自同一张球面，
+ * 拉近拉远时大陆和月海不会换位置。detail 为一个像素对应的弧度，小于两像素的花纹自动隐去。
+ */
 export const globeArt = `
-  uniform vec3 basins[${moonBasins.length}];
-  const vec3 paperWhite=vec3(255.,244.,219.);
-  float paperInk(float d) {
-    float aa=clamp(.64*fwidth(d),.000001,.092);
-    return smoothstep(-aa,aa,d);
+  float hash3(vec3 p) {
+    p=fract(p*.1031);
+    p+=dot(p,p.zyx+31.32);
+    return fract((p.x+p.y)*p.z);
   }
-  // 在相邻的顶点之间线性插值，两岸相接的位置就是海湾的折点。
-  float paperLand(vec2 p, vec3 edge[10]) {
-    vec2 span=edge[0].yz;
-    for(int i=1;i<10;i++){
-      vec3 a=edge[i-1], v=edge[i]-a;
-      span+=v.yz*clamp((p.y-a.x)/v.x,0.,1.);
+  float noise3(vec3 p) {
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    vec2 e=vec2(0.,1.);
+    return mix(
+      mix(mix(hash3(i),hash3(i+e.yxx),f.x),mix(hash3(i+e.xyx),hash3(i+e.yyx),f.x),f.y),
+      mix(mix(hash3(i+e.xxy),hash3(i+e.yxy),f.x),mix(hash3(i+e.xyy),hash3(i+e.yyy),f.x),f.y),f.z);
+  }
+  // 频率逐级翻倍，看不清的一级退回均值，不会在远处闪烁。
+  float relief(vec3 n,float first,float gain,float detail,int octaves) {
+    float sum=0., weight=0., k=1., f=first;
+    vec3 shift=vec3(17.3,5.1,41.7);
+    for(int i=0;i<octaves;i++) {
+      float seen=smoothstep(4.,11.,1./(f*detail));
+      if(seen<=0.) break;
+      sum+=k*seen*(noise3(n*f+shift*(float(i)+1.))-.5);
+      weight+=k;
+      k*=gain;
+      f*=2.13;
     }
-    return min(min(p.x-span.x,span.y-p.x),min(p.y-edge[0].x,edge[9].x-p.y))*.01;
+    return sum/max(weight,.0001);
   }
-  vec3 earthGlobe(vec2 p) {
-    float d=${coast};
-    float shelf=abs(p.y+.17*p.x+.42)+.23*abs(p.x-.74);
-    vec3 sea=mix(vec3(54.,151.,169.),vec3(67.,171.,178.),paperInk(.18-shelf));
-    float cap=p.y+.18*abs(p.x-.06)-.536;
-    vec3 land=mix(vec3(163.,222.,198.),paperWhite,paperInk(cap));
-    vec3 c=mix(sea,land,paperInk(d));
-    float haze=max(.018-abs(p.y-.116)-.044*abs(p.x-.286),
-                   .014-abs(p.y+.238)-.049*abs(p.x+.579));
-    return mix(c,paperWhite,paperInk(haze))/255.;
+  vec3 ink8(float r,float g,float b) { return vec3(r,g,b)/255.; }
+  float contour(float field,float width) {
+    return 1.-smoothstep(width*.55,width*1.1,abs(field)/max(1e-7,fwidth(field)));
   }
-
-  float paperShelf(vec2 p) {
-    return paperLand(p*100.,vec3[10](vec3(-79,-18,24),vec3(-67,-54,32),vec3(-39,-78,68),vec3(-31,-87,66),
-      vec3(-4,-77,89),vec3(15,-78,80),vec3(27,-61,87),vec3(49,-58,54),vec3(68,-29,41),vec3(77,-9,4)));
+  // 发射场在正上方。那片海域留白，陆地从地平线外进入画面。
+  float landHeight(vec3 n,float detail) {
+    float home=length(n-vec3(0.,1.,0.));
+    return relief(n,1.9,.56,detail,8)+.018-.5*exp(-home*home*90.);
   }
-  vec3 moonGlobe(vec2 p) {
-    vec3 color=paperWhite;
-    for(int i=0;i<${moonBasins.length};i++) {
-      vec3 pit=basins[i];
-      vec2 q=(p-pit.xy)/pit.z;
-      q=vec2(q.x+(.09*float(i)-.19)*q.y,q.y-.113*q.x);
-      if(i==0){
-        float shelf=paperShelf(vec2(-q.x,q.y)/${moonSeaReach});
-        color=mix(color,vec3(255.,222.,185.),paperInk(shelf));
-        color=mix(color,vec3(255.,176.,127.),paperInk(paperShelf(q)));
-      }else if(i==3){
-        float ragged=max(paperShelf(q*vec2(1.,.867)),paperShelf((q-vec2(.44,.439))/.687));
-        color=mix(color,vec3(255.,190.,142.),paperInk(ragged));
-      }else{
-        vec2 cut=i>2?vec2(-q.y,q.x):q;
-        float mark=paperShelf(cut*vec2(.836,1.242));
-        color=mix(color,vec3(255.,207.,157.),paperInk(mark));
-      }
+  vec3 earthSkin(vec3 n,float pixel,float clouds) {
+    // 漫画里的大陆只留大块轮廓，比屏幕分辨率粗两档。
+    float detail=pixel*2.6;
+    float land=landHeight(n,detail);
+    vec3 c=mix(ink8(24.,104.,186.),ink8(44.,142.,208.),step(-.075,land));
+    c=mix(c,ink8(92.,206.,216.),step(-.022,land));
+    float high=relief(n+3.7,5.3,.6,detail,5);
+    float cold=abs(n.z*.35+n.x*.94);
+    vec3 soil=mix(ink8(112.,190.,92.),ink8(56.,142.,92.),step(.04,high));
+    soil=mix(soil,ink8(246.,206.,112.),step(high,-.055));
+    soil=mix(soil,ink8(252.,250.,240.),step(.93,cold+.35*high));
+    c=mix(c,soil,step(0.,land));
+    vec3 line=ink8(16.,24.,66.);
+    c=mix(c,line,max(contour(land,1.5),step(0.,land)*.55*contour(high-.04,.9)));
+    if(clouds>0.) {
+      // 云是压在上面的另一层，影子向左下错开。
+      vec3 w=n*vec3(1.,1.25,1.7);
+      vec3 swirl=w+.05*vec3(noise3(n*9.)-.5,noise3(n*9.+7.)-.5,noise3(n*9.+13.)-.5);
+      float wide=relief(swirl,3.1,.5,detail,2);
+      float puff=relief(swirl+1.3,21.,.66,detail,7);
+      float cover=.8*wide+.8*puff-.07-.16*(1.-clouds);
+      float shade=.8*wide+.8*relief(swirl+1.3+vec3(.0025,.0025,0.),21.,.66,detail,4)-.07-.16*(1.-clouds);
+      c=mix(c,c*ink8(126.,134.,204.),step(0.,shade));
+      c=mix(c,mix(ink8(208.,222.,250.),ink8(255.,253.,244.),step(.034,cover)),step(0.,cover));
+      c=mix(c,line,contour(cover,1.35));
     }
-    return color/255.;
+    return c;
   }
-`;
-
-export const earthShore = `
-  vec3 shore(float y,vec3 h,float rise,vec2 cut) {
-    float ridge=ridgeInk(y+.062*rise,h.y,cut,.112);
-    vec3 c=mix(vec3(128.,213.,199.),vec3(76.,182.,179.),ridge);
-    c=mix(c,vec3(41.,142.,157.),paperInk(y+.014*rise-.119*h.z));
-    float level=.102+.003*h.y;
-    vec3 sea=mix(vec3(128.,213.,199.),vec3(34.,121.,147.),smoothstep(level,level+.16,y));
-    return mix(c,sea,paperInk(y-level));
+  // 月海是大块的冷灰，月陆接近纸白。
+  vec3 moonSkin(vec3 n,float detail) {
+    float sea=relief(n+2.4,1.7,.52,detail,6);
+    vec3 c=mix(ink8(240.,236.,224.),ink8(190.,192.,212.),step(.035,sea));
+    c=mix(c,ink8(158.,162.,194.),step(.12,sea));
+    return mix(c,ink8(40.,42.,86.),.5*contour(sea-.035,1.1));
   }
-`;
-
-export const moonShore = `
-  uniform vec2 lander;
-  uniform float footprint;
-  vec3 shore(float y,vec3 h,float rise,vec2 cut) {
-    float ridge=ridgeInk(y-.007+.064*rise,h.y,cut,.119);
-    float valley=.028+.17*h.z-.033*rise;
-    vec3 c=mix(paperWhite,vec3(255.,188.,140.),ridge);
-    c=mix(c,vec3(253.,125.,91.),paperInk(y-valley));
-    return mix(c,vec3(224.,88.,69.),paperInk(y-.161-.087*h.x));
+  // 圆盘上的陨石坑按格子散布，一层比一层小。
+  vec3 moonPits(vec3 c,vec2 p,float detail) {
+    for(int k=0;k<2;k++) {
+      float size=k==0?.7:.33;
+      float seen=smoothstep(5.,13.,size/detail);
+      if(seen<=0.) break;
+      vec2 id=floor(p/size), f=fract(p/size)-.5;
+      float h=hash3(vec3(id,float(k)*7.+3.));
+      if(h>(k==0?.62:.42)) continue;
+      float r=.1+.24*fract(h*13.);
+      vec2 q=(f-(vec2(fract(h*37.),fract(h*91.))-.5)*(.9-2.*r))/r;
+      float d=length(q);
+      if(d>1.4) continue;
+      float side=dot(q/max(d,.001),vec2(.55,.83));
+      c=mix(c,ink8(255.,252.,240.),smoothstep(1.3,1.22,d)*step(1.,d)*step(side,-.1)*seen);
+      c=mix(c,ink8(204.,204.,220.),step(d,1.)*seen);
+      c=mix(c,ink8(116.,118.,168.),step(d,1.)*step(1.,length(q+.42*vec2(.55,.83)))*seen);
+      c=mix(c,ink8(32.,32.,72.),(1.-smoothstep(1.,2.1,abs(d-1.)*r*size/detail))*mix(.45,1.,step(-.2,side))*seen);
+    }
+    return c;
   }
 `;

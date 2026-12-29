@@ -14,6 +14,7 @@ import { EARTH, MOON, moonPosition, moonVelocity } from "../src/simulation/physi
 // 只替换显卡入口，实际运行镜头、缓冲区更新、分级和两种视角的投影。
 let world: THREE.Scene;
 let camera: THREE.OrthographicCamera;
+let lens: THREE.Camera;
 const skyStyle = new Map<string, string>();
 let width = 1280;
 let reads = 0;
@@ -29,10 +30,12 @@ vi.mock("three", async importOriginal => ({
       style: { setProperty() {} },
       parentElement: { style: { setProperty: (key: string, value: string) => skyStyle.set(key, value) } } };
     setClearColor() {}
+    setRenderTarget() {}
     setSize() {}
     setPixelRatio() {}
     render(scene: THREE.Scene, view: THREE.OrthographicCamera) {
       this.info.render.frame++;
+      if (!(view instanceof THREE.OrthographicCamera)) lens = view;
       world = scene;
       camera = view;
       scene.updateMatrixWorld();
@@ -68,39 +71,14 @@ function launch(model?: FlightState["gravityModel"]) {
   return { sim, view, to, hold };
 }
 
-afterEach(() => { width = 1280; vi.unstubAllGlobals(); });
-
-test("近岸与高云按飞行位置分层移动，同帧暂停、切图和恢复不伪造视差", () => {
-  const { sim, view, to } = launch("patched");
-  const value = (key: string) => Number(skyStyle.get(key));
-  render(view, sim.state, 0);
-  expect(value("--shore-drop")).toBe(0);
-  to(450);
-  render(view, sim.state, 1);
-  expect(value("--shore-drop")).toBeGreaterThan(.2);
-  const low = value("--cloud-rise");
-  to(16_000);
-  render(view, sim.state, 12);
-  const high = value("--cloud-rise");
-  expect(high).toBeGreaterThan(low);
-  const offset = (x: number) => {
-    render(view, { ...sim.state, position: { ...sim.state.position, x } }, 12);
-    return value("--cloud-shift");
-  };
-  expect(offset(1000)).toBeLessThan(offset(-1000));
-  view.toggleMapMode();
-  render(view, sim.state, 12);
-  expect(value("--sky")).toBe(0);
-  view.toggleMapMode();
-  render(view, sim.state, 89);
-  expect(value("--cloud-rise")).toBe(high);
-  sim.restart();
-  render(view, sim.state, 89);
-  expect(value("--shore-drop")).toBe(0);
-  view.dispose();
+afterEach(async () => {
+  width = 1280;
+  vi.unstubAllGlobals();
+  // 全程飞行的用例是同步计算。让出一次线程，结果才能及时上报，不会被误判为通信超时。
+  await new Promise(resolve => setTimeout(resolve));
 });
 
-test("发射港和三级箭体均为平面剪纸，级段网格的真实上下边缘与镜头测量基准相同", () => {
+test("箭体和尾翼都有真实厚度，级段网格的真实上下边缘与镜头测量基准相同", () => {
   const { sim, view } = launch("patched");
   render(view, sim.state, 0);
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
@@ -108,19 +86,15 @@ test("发射港和三级箭体均为平面剪纸，级段网格的真实上下�
   const sections = rocket.children.filter(o => o instanceof THREE.Group);
   const bounds = sections.map(group => {
     const part = group.children[0] as THREE.Mesh;
-    expect(part.material).toBeInstanceOf(THREE.MeshBasicMaterial);
     part.geometry.computeBoundingBox();
     const box = part.geometry.boundingBox!;
-    expect(box.max.z - box.min.z).toBe(0);
+    // 圆柱段前后与左右等宽，尾翼也朝四个方向伸出。
+    expect(box.max.z - box.min.z).toBeCloseTo(box.max.x - box.min.x, 1);
     return [box.min.y + group.position.y, box.max.y + group.position.y] as const;
   });
   expect(bounds[0]![0]).toBeCloseTo(0, 6);
   expect(bounds[2]![1]).toBeCloseTo(rocketVisualCenterY(0) * 2, 6);
   for (let i = 1; i < 3; i++) expect(bounds[i]![0]).toBeCloseTo(bounds[i - 1]![1], 6);
-  const deck = world.getObjectByName("海上发射港") as THREE.Mesh;
-  expect(deck).toBeDefined();
-  deck.geometry.computeBoundingBox();
-  expect(deck.geometry.boundingBox!.min.z).toEqual(deck.geometry.boundingBox!.max.z);
   view.dispose();
 });
 
@@ -145,33 +119,21 @@ test("组装时各级衔接处保持连续的箭身宽度，只有最下方露�
   view.dispose();
 });
 
-test("箭身保留单拱稿的轮廓、纯色圆窗与窄分舱线，无玻璃反光", () => {
+test("立体箭身沿用原来的外轮廓，舷窗正对镜头且凸出箭壁", () => {
   const { sim, view } = launch("patched");
   render(view,sim.state,0);
   const u = rocketVisualCenterY(0) * 2/234;
-  const palettes = config.stages.map((part,i) => {
-    const model = world.getObjectByName(part.name) as THREE.Mesh;
-    const points = model.geometry.getAttribute("position"), rgb = model.geometry.getAttribute("color");
-    const palette = new Set<number>();
-    const c = new THREE.Color();
-    let radius = 0;
+  config.stages.forEach((part,i) => {
+    const points = (world.getObjectByName(part.name) as THREE.Mesh).geometry.getAttribute("position");
+    let radius = 0, front = 0;
     const windowY = 163*u - (2.67+2.17);
     for(let j=0; j<points.count; j++) {
-      const color = c.fromBufferAttribute(rgb,j).getHex();
-      palette.add(color);
       radius = Math.max(radius,Math.abs(points.getX(j)));
-      if (i === 2 && Math.hypot(points.getX(j),points.getY(j)-windowY) < 9.45*u) {
-        expect(color).toBe(0x184f60);
-      }
+      if (i === 2 && Math.hypot(points.getX(j),points.getY(j)-windowY) < 9.45*u) front = Math.max(front,points.getZ(j));
     }
-    expect(radius/u).toBeCloseTo(i === 0 ? 39 : 19, 3);
-    return palette;
+    expect(radius/u).toBeCloseTo(i === 0 ? 39 : 19, 0);
+    if (i === 2) expect(front/u).toBeGreaterThan(19);
   });
-  for (const colors of palettes) {
-    expect(colors.has(0x184f60)).toBe(true);
-    expect(colors.has(0xe45d41)).toBe(true);
-    expect(colors.size).toBeLessThanOrEqual(4);
-  }
   view.dispose();
 });
 
@@ -305,7 +267,7 @@ test("离架时撤回检修臂，蒸汽随离架高度消散，地图和重发�
   const ready = arm.position.x;
   to(20);
   render(view, sim.state, .4);
-  expect(arm.position.x).toBeLessThan(ready - .7);
+  expect(arm.position.x).toBeGreaterThan(ready + .7);
   expect(vapor.visible).toBe(true);
   view.toggleMapMode();
   render(view, sim.state, .4);
@@ -354,166 +316,7 @@ test("脱落的一级与二级沿自身运动离开喷口，地图、恢复和�
   view.dispose();
 });
 
-test("正拱和倒拱在真实水线上闭合，首页月影在桥边留白内，升空后水线不脱离桥墩", () => {
-  const { view, sim, to } = launch("patched");
-  sim.restart();
-  for (width of [1024,1280,1440,1920]) {
-    view.resize();
-    view.update(forecasts.read(sim.state,false),0,true);
-    const mirror = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-    const portal = world.getObjectByName("拱桥倒影")!;
-    expect(portal).toBeDefined();
-    const globe = mirror.material.uniforms.reflection!.value as THREE.Vector3;
-    const bound = new THREE.Box3().setFromObject(portal);
-    const west = (bound.min.project(camera).x+1)*width/2;
-    expect(globe.x - globe.z).toBeGreaterThan(26);
-    expect(globe.x + globe.z).toBeLessThan(west);
-    expect(globe.y - globe.z).toBeGreaterThan(18);
-    expect(globe.y + globe.z).toBeLessThan(mirror.material.uniforms.shore!.value);
-  }
-  sim.activateStage();
-  for (const h of [0, 28, 190, 450]) {
-    to(h);
-    render(view,sim.state,1);
-    const mirror = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-    const waterline = new THREE.Box3().setFromObject(world.getObjectByName("拱桥倒影")!).max.project(camera);
-    expect(Math.abs((1+waterline.y)*360-mirror.material.uniforms.shore!.value)).toBeLessThan(.1);
-  }
-  view.dispose();
-});
-
-test("日轮单拱稿只有正中一个桥洞，水下倒拱同样保持两侧实心", () => {
-  const { view, sim } = launch("patched");
-  sim.restart();
-  view.update(forecasts.read(sim.state,false),0,true);
-  const unit = rocketVisualCenterY(0) * 2 / 234;
-  for (const [name, sign] of [["海上发射港", 1], ["拱桥倒影", -1]] as const) {
-    const layer = world.getObjectByName(name)!;
-    const hits = (x: number) => {
-      const point = layer.localToWorld(new THREE.Vector3(x * unit, (-148 + sign * 8) * unit, 5));
-      return new THREE.Raycaster(point, new THREE.Vector3(0,0,-1)).intersectObject(layer).length;
-    };
-    for (let x=-300; x<=600; x+=12) {
-      if (Math.abs(x) < 126) expect(hits(x), name + x).toBe(0);
-      if (Math.abs(x) > 138) expect(hits(x), name + x).toBeGreaterThan(0);
-    }
-  }
-  view.dispose();
-});
-
-test("日轮版画首页按确认稿对齐火箭、太阳、水线和月影，窗口变宽时日轮不变形", () => {
-  const { view, sim } = launch("patched");
-  sim.restart();
-  const n = (prop: string) => parseFloat(skyStyle.get(prop)!);
-  for (width of [1152,1280,1920]) {
-    view.resize();
-    view.update(forecasts.read(sim.state,false), 0, true);
-    const tide = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
-    const image = tide.material.uniforms.reflection!.value as THREE.Vector3;
-    const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
-    const base = rocket.localToWorld(new THREE.Vector3()).project(camera);
-    const top = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0)*2,0)).project(camera);
-    expect((1+top.x)*width/2).toBeCloseTo(974*width/1440, 2);
-    expect((1-top.y)*360).toBeCloseTo(193*.8, 2);
-    expect((1-base.y)*360).toBeCloseTo(427*.8, 2);
-    expect(n("--sun-x")).toBeCloseTo(974*width/1440, 2);
-    expect(n("--sun-y")).toBeCloseTo(358*.8, 2);
-    expect(n("--sun-radius")).toBeCloseTo(269*.8, 2);
-    expect(tide.material.uniforms.shore!.value).toBeCloseTo(325*.8, 2);
-    expect(image.x).toBeCloseTo(464*width/1440, 2);
-    expect(image.y).toBeCloseTo(167*.8, 2);
-    expect(image.z).toBeCloseTo(101*.8, 2);
-  }
-  view.dispose();
-});
-
-test("水面反光与日轮对齐，在桥洞离开画面前保持宽度，地图中完全收起", () => {
-  const { view, sim, to } = launch("patched");
-  view.update(forecasts.read(sim.state,false),0,true);
-  const tide = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  const sun = tide.material.uniforms.sunPath!.value as THREE.Vector2;
-  expect(sun.x).toBeCloseTo(parseFloat(skyStyle.get("--sun-x")!),2);
-  expect(sun.y).toBeCloseTo(136*.8,2);
-  render(view,sim.state,0);
-  const span = sun.y;
-  expect(sun.x).toBeCloseTo(width/2,2);
-  to(180);
-  render(view,sim.state,1);
-  expect(sun.y).toBeCloseTo(span,3);
-  view.toggleMapMode();
-  render(view,sim.state,2);
-  expect(tide.visible).toBe(false);
-  view.dispose();
-});
-
-test("桥影在入水处半透明，末端淡去，月影也透出海水底色", () => {
-  const { sim, view } = launch("patched");
-  render(view,sim.state,0);
-  const echo = world.getObjectByName("拱桥倒影") as THREE.Mesh;
-  const pos = echo.geometry.getAttribute("position");
-  const colors = echo.geometry.getAttribute("color");
-  const alpha = Array.from({length: pos.count}, (_,i) => [pos.getY(i), colors.getW(i)] as const)
-    .sort((a,b) => a[0]-b[0]);
-  expect(alpha[0]![1]).toBeLessThan(.025);
-  expect(alpha.at(-1)![1]).toBeGreaterThan(.2);
-  expect(alpha.at(-1)![1]).toBeLessThan(.39);
-  for (let i=1; i<alpha.length; i++) expect(alpha[i]![1]).toBeGreaterThanOrEqual(alpha[i-1]![1] - 1e-5);
-  const tide = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
-  const moonOpacity = tide.material.uniforms.imageOpacity!.value;
-  expect(moonOpacity).toBeLessThan(.9);
-  expect(moonOpacity).toBeGreaterThan(.5);
-  view.dispose();
-});
-
-test("最小桌面宽度的发射台月影在左侧面板下面，给正下方的倒 T 驾驶台留出空隙", () => {
-  width = 1024;
-  const { sim, view } = launch("patched");
-  render(view,sim.state,0);
-  const mirror = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  const globe = mirror.material.uniforms.reflection!.value as THREE.Vector3;
-  expect(globe.x - 1.15 * globe.z).toBeGreaterThan(18);
-  expect(globe.x + globe.z).toBeLessThan(width / 2 - 212);
-  expect(globe.z).toBeGreaterThan(42);
-  expect(globe.y - globe.z).toBeGreaterThan(10);
-  expect(720 - globe.y - globe.z).toBeGreaterThan(554);
-  view.dispose();
-});
-
-test("倒影随实际离架高度分解为星光，暂停不动，切图和远离海岸后没有倒影", () => {
-  const { view, sim, to } = launch("patched");
-  render(view, sim.state, 0);
-  const tide = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  const stars = world.getObjectByName("倒影星屑") as THREE.Points;
-  expect(tide).toBeDefined();
-  expect(tide.visible).toBe(true);
-  expect(tide.material.uniforms.lunar!.value).toBe(false);
-  expect(tide.material.uniforms.progress!.value).toBe(0);
-  expect(stars.visible).toBe(false);
-  to(160);
-  render(view, sim.state, 1);
-  const active = tide.material.uniforms.progress!.value;
-  expect(active).toBeGreaterThan(.2);
-  expect(active).toBeLessThan(.75);
-  expect(stars.visible).toBe(true);
-  const buffer = stars.geometry.getAttribute("position");
-  render(view, sim.state, 65);
-  expect(tide.material.uniforms.progress!.value).toBe(active);
-  view.toggleMapMode();
-  render(view, sim.state, 65);
-  expect(stars.visible || tide.visible).toBe(false);
-  view.toggleMapMode();
-  to(3_000);
-  render(view, sim.state, 68);
-  expect(stars.visible || tide.visible).toBe(false);
-  sim.restart();
-  render(view, sim.state, 70);
-  expect(tide.material.uniforms.progress!.value).toBe(0);
-  expect(stars.geometry.getAttribute("position")).toBe(buffer);
-  expect(view.inspectFrame(sim.state).centerError).toBeLessThan(.01);
-  view.dispose();
-});
-
-test("月面近景在平面内对齐当地水平，触月时星屑聚成地球倒影，地图保留惯性方向", () => {
+test("月面近景在平面内对齐当地水平，四周立起月岩，地图保留惯性方向", () => {
   const { view, sim } = launch("patched");
   sim.enterFreeFlight();
   const m = moonPosition(0);
@@ -526,14 +329,15 @@ test("月面近景在平面内对齐当地水平，触月时星屑聚成地球�
     const center = moon.position.clone().project(camera);
     expect(center.x).toBeCloseTo(0, 5);
     expect(center.y).toBeLessThan(0);
-    const mirror = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-    expect(mirror.visible).toBe(true);
-    expect(mirror.material.uniforms.lunar!.value).toBe(true);
-    expect(mirror.material.uniforms.progress!.value).toBeCloseTo(0, 4);
+    const rocks = world.getObjectByName("月面地貌")!;
+    expect(rocks.visible).toBe(true);
+    // 着陆点是月岩的原点，竖直方向背离月心。
+    expect(Math.hypot(rocks.position.x - moon.position.x, rocks.position.y - moon.position.y)).toBeCloseTo(MOON.radius*MAP_SCALE, 6);
+    expect(Math.abs(Math.sin((rocks.rotation.z + Math.PI/2 - angle)))).toBeLessThan(1e-5);
     expect(view.inspectFrame(state).lengthError).toBeLessThan(.01);
     view.toggleMapMode();
     render(view, state, 0);
-    expect(mirror.visible).toBe(false);
+    expect(rocks.visible).toBe(false);
     expect(camera.rotation.z).toBe(0);
     view.toggleMapMode();
   }
@@ -588,68 +392,39 @@ test("倾斜触月时以真实轮廓最低点接地，箭尖和着陆腿不会�
   view.dispose();
 });
 
-test("垂直降落最后三百米地平线和岩拱持续靠近，缩放后也不会反向退远", () => {
+test("月岩只在近月出现，切图和返回地球时彻底退出", () => {
   const { sim, view } = launch("patched");
   sim.enterFreeFlight();
   const moon = moonPosition(0);
-  for (const zoom of [1, .45, 3]) {
-    view.resetCamera();
-    render(view,sim.state,0);
-    view.zoomBy(zoom);
-    let previous = Infinity;
-    for (let h=310; h>=0; h-=2) {
-      const position = { x: moon.x, y: moon.y + MOON.radius + h };
-      const state = { ...sim.state, position, altitude: Math.hypot(position.x,position.y)-EARTH.radius,
-        angle: Math.PI/2, velocity: moonVelocity(0), landed: h===0 };
-      view.update({ state },0);
-      const line = parseFloat(skyStyle.get("--arch-top")!) + 416/720*parseFloat(skyStyle.get("--arch-height")!);
-      expect(line, `倍率 ${zoom} 离地 ${h} m`).toBeLessThanOrEqual(previous+.003);
-      previous = line;
-    }
-    expect(previous).toBeCloseTo(360 + 29.25 / 320 * 360 * zoom,1);
-  }
-  view.dispose();
-});
-
-test("月面岩拱在末段随脚下地平线移动，切图和返回地球时彻底退出", () => {
-  const { sim, view } = launch("patched");
-  sim.enterFreeFlight();
-  const moon = moonPosition(0);
-  const level = (gap: number) => {
+  const shown = (gap: number) => {
     const position = { x: moon.x, y: moon.y + MOON.radius + gap };
-    const state = { ...sim.state, landed: gap === 0, position, altitude: Math.hypot(position.x, position.y) - EARTH.radius,
-      angle: Math.PI/2, velocity: moonVelocity(0) };
-    render(view, state, 0);
-    return Number(skyStyle.get("--lunar-arch"));
+    render(view, { ...sim.state, landed: gap === 0, position, altitude: Math.hypot(position.x, position.y) - EARTH.radius,
+      angle: Math.PI/2, velocity: moonVelocity(0) }, 0);
+    return world.getObjectByName("月面地貌")!.visible;
   };
-  expect(level(3000)).toBe(0);
-  expect(level(360)).toBeGreaterThan(0);
-  expect(level(360)).toBeLessThan(1);
-  expect(level(80)).toBe(1);
-  const y = parseFloat(skyStyle.get("--arch-top")!);
-  expect(level(0)).toBe(1);
-  const top = parseFloat(skyStyle.get("--arch-top")!);
-  expect(top).toBeLessThan(y);
-  expect(top + 416/720 * parseFloat(skyStyle.get("--arch-height")!)).toBeCloseTo(360+29.25/320*360, 1);
+  expect(shown(30_000)).toBe(false);
+  expect(shown(8000)).toBe(true);
+  expect(shown(0)).toBe(true);
   view.toggleMapMode();
-  expect(level(0)).toBe(0);
+  expect(shown(0)).toBe(false);
   view.toggleMapMode();
-  expect(level(0)).toBe(1);
+  expect(shown(0)).toBe(true);
   render(view,sim.state,1);
-  expect(skyStyle.get("--lunar-arch")).toBe("0");
+  expect(world.getObjectByName("月面地貌")!.visible).toBe(false);
   view.dispose();
 });
 
 test("首帧前已提交月球和预报材质的编译，换视角时不重复预热", () => {
   compile.mockClear();
   const { view, sim } = launch();
-  expect(compile).toHaveBeenCalledTimes(1);
+  // 正交镜头、透视镜头和压墨线的整屏画面各预热一次。
+  expect(compile).toHaveBeenCalledTimes(3);
   const scene: THREE.Scene = compile.mock.calls[0]![0];
   expect(scene.children.some(o => o instanceof THREE.Mesh && o.material.defines?.LUNAR)).toBe(true);
   expect(scene.children.filter(o => o instanceof OrbitLine)).toHaveLength(3);
   view.toggleMapMode();
   render(view, sim.state, 0);
-  expect(compile).toHaveBeenCalledTimes(1);
+  expect(compile).toHaveBeenCalledTimes(3);
   view.dispose();
 });
 
@@ -713,93 +488,35 @@ test("小于百分之一的微推力不会显示成大尾焰，箭体尺寸不�
   view.dispose();
 });
 
-test("首页单独取景突出发射港，进入驾驶后立即恢复固定箭长和中心", () => {
+test("首页用低机位仰拍火箭，进入驾驶后立即恢复固定箭长和中心", () => {
   const { sim, view } = launch("patched");
   sim.restart();
   view.update(forecasts.read(sim.state, false), 0, true);
   const rocket = world.children.find(o => o instanceof THREE.Group && o.children.some(c => c instanceof THREE.Group))!;
-  const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(camera);
-  const base = rocket.localToWorld(new THREE.Vector3()).project(camera);
-  expect((tip.y - base.y) * 360).toBeGreaterThan(160);
+  const tip = rocket.localToWorld(new THREE.Vector3(0, rocketVisualCenterY(0) * 2, 0)).project(lens);
+  const base = rocket.localToWorld(new THREE.Vector3()).project(lens);
+  expect((tip.y - base.y) * 360).toBeGreaterThan(400);
   expect(tip.x).toBeGreaterThan(0.25);
   expect(tip.y).toBeLessThan(0.85);
+  expect(tip.x).toBeLessThan(0.6);
   render(view, sim.state, 0);
   expect(view.inspectFrame(sim.state).centerError).toBeLessThan(0.01);
   expect(view.inspectFrame(sim.state).lengthError).toBeLessThan(0.01);
   view.dispose();
 });
 
-test("离架后单拱平台只向下退，离屏前桥宽保持不变，转入远景不再跳回", () => {
-  const { sim, view, to } = launch();
-  const spans: number[] = [];
-  let lastY = Infinity;
-  for (const h of [0, 18, 66, 140, 212, 260]) {
-    to(h);
-    render(view, sim.state, sim.state.elapsed);
-    const port = world.children.find(o => o instanceof THREE.Group && o.children.some(c =>
-      c instanceof THREE.Mesh && c.material instanceof THREE.MeshBasicMaterial && c.material.vertexColors))!;
-    const unit = rocketVisualCenterY(0)*2 / 234;
-    const pier = port.localToWorld(new THREE.Vector3(-136 * unit, -148 * unit, 0)).project(camera);
-    const edge = new THREE.Box3().setFromObject(port).min.project(camera);
-    // 旧摄动模型下发射台在屏幕横向有微小位移，比例应以拱心为原点。
-    const mid = port.localToWorld(new THREE.Vector3()).project(camera);
-    expect(edge.x - mid.x).toBeCloseTo((pier.x - mid.x) * 328 / 136, 5);
-    const deck = port.localToWorld(new THREE.Vector3()).project(camera);
-    expect(deck.y).toBeLessThan(lastY);
-    lastY = deck.y;
-    spans.push(pier.x - edge.x);
-    expect(spans.at(-1)).toBeCloseTo(spans[0]!, 5);
-  }
-  expect(lastY).toBeLessThan(-1);
-  for (const h of [450, 810, 1500, 3000, 8000]) {
-    to(h);
-    render(view,sim.state,sim.state.elapsed);
-    const deck = world.getObjectByName("海上发射港")! as THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>;
-    if (deck.parent!.visible && deck.material.opacity > .01) expect(deck.localToWorld(new THREE.Vector3()).project(camera).y).toBeLessThan(-1);
-  }
-  view.dispose();
-});
-
-test("手动缩到能看见桥的范围，发射台和水线在淡出前不回升", () => {
-  const { sim, view } = launch("continuous");
-  sim.setControls({ ...sim.controls, autopilot: true });
-  view.zoomBy(.32);
-  let deck = 0, water = 0;
-  try {
-    for (let frame = 0; frame < 200 && sim.state.altitude < 700; frame++) {
-      view.update({ state: sim.state }, frame / 60);
-      if (Number(skyStyle.get("--port-opacity")) > 0) {
-        const y = 720 * .59 * Number(skyStyle.get("--coast-scale"));
-        const shore = y + 720 * Number(skyStyle.get("--pier-depth"));
-        expect(y).toBeGreaterThanOrEqual(deck);
-        expect(shore).toBeGreaterThanOrEqual(water);
-        deck = y;
-        water = shore;
-      }
-      sim.update(1/60);
-    }
-    expect(water).toBeGreaterThan(deck);
-    expect(water).toBeLessThan(720);
-    expect(Number(skyStyle.get("--port-opacity"))).toBe(0);
-  } finally {
-    view.dispose();
-  }
-});
-
-test.each([false, true])("固定近景离开发射港后地面不回屏，水色不返场，自动驾驶 %s", auto => {
+test.each([false, true])("固定近景离开发射港后镜头不变焦，地平高度只降不升，自动驾驶 %s", auto => {
   const { sim, view } = launch("continuous");
   if (auto) sim.setControls({ ...sim.controls, autopilot: true });
-  let last = 0, previousHeight = 0, backtrack = 0, maxStep = 0, residual = 0, lowestAfterLiftoff = Infinity;
+  let last = 0, previousHeight = 0, backtrack = 0, maxStep = 0, lowestAfterLiftoff = Infinity;
   try {
     for (let frame = 0; frame < 4000 && sim.state.altitude < 35_000; frame++) {
       const state = sim.state;
       view.update({ state }, frame / 60);
       const span = camera.top - camera.bottom;
       const horizon = (Math.hypot(camera.position.x, camera.position.y) - EARTH.radius * MAP_SCALE) * 720 / span;
-      const daylight = Number(skyStyle.get("--bay"));
       if (state.altitude > 270) {
         lowestAfterLiftoff = Math.min(lowestAfterLiftoff, horizon);
-        if (state.altitude > 390) residual = Math.max(residual, daylight * Number(skyStyle.get("--port-opacity") ?? 1));
         backtrack += Math.max(0, last - horizon);
       }
       if (previousHeight) maxStep = Math.max(maxStep, span / previousHeight - 1);
@@ -808,7 +525,6 @@ test.each([false, true])("固定近景离开发射港后地面不回屏，水色
       sim.update(1 / 60);
     }
     expect(sim.state.altitude).toBeGreaterThanOrEqual(35_000);
-    expect.soft(residual).toBe(0);
     expect.soft(backtrack).toBeLessThan(1);
     expect.soft(lowestAfterLiftoff).toBeGreaterThan(360);
     expect.soft(maxStep).toBe(0);
@@ -840,25 +556,6 @@ test("连续预报保留数千个采样点和橙线截止端，缩放不因时�
   expect(view.inspectFrame(state).pathError).toBeLessThan(.01);
   view.update({state,primary},1);
   expect(view.burnExtensionMarker).toBeUndefined();
-  view.dispose();
-});
-
-test("底部驾驶台不盖住待发时的月影和落月时的地球倒影", () => {
-  const {sim,view}=launch("continuous");
-  sim.restart();
-  for (width of [1024,1280,1440]) {
-    view.resize();
-    for (const lunar of [false,true]) {
-      const m=moonPosition(0,"continuous");
-      const state = lunar ? { ...sim.state,currentStage:2,position:{x:m.x,y:m.y+MOON.radius},
-        altitude:12e6,landed:true } : sim.state;
-      view.update({state},0);
-      const mirror = world.getObjectByName("镜海") as THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
-      const {x,y,z:r} = mirror.material.uniforms.reflection!.value as THREE.Vector3;
-      // 倒 T 键区、读数栏和下边距合计 132 px。
-      expect(Math.hypot(Math.max(0,width/2-204-x),Math.max(0,y-132))).toBeGreaterThan(r+5);
-    }
-  }
   view.dispose();
 });
 
@@ -895,15 +592,14 @@ test("待发时主动缩到天体尺度会显示整颗地球，复位回到同�
   sim.restart();
   view.zoomBy(320/45_000_000);
   render(view,sim.state,0);
-  expect(skyStyle.get("--bay")).toBe("0.000");
-  expect(skyStyle.get("--sky")).toBe("0.000");
-  expect(world.getObjectByName("镜海")!.visible).toBe(false);
+  const port = world.getObjectByName("海上发射港")!.parent!;
+  expect(port.visible).toBe(false);
   const earth = world.children.find(o=>o instanceof THREE.Mesh && Math.abs(o.geometry.parameters?.radius - EARTH.radius*MAP_SCALE)<1e-9);
   expect(earth?.visible).toBe(true);
   view.resetCamera();
   render(view,sim.state,0);
-  expect(skyStyle.get("--bay")).toBe("1.000");
-  expect(world.getObjectByName("镜海")!.visible).toBe(true);
+  expect(port.visible).toBe(true);
+  expect(earth?.visible).toBe(false);
   view.dispose();
 });
 
@@ -922,17 +618,25 @@ test("垂直点火时主线和推力线重合，仍能同时辨认两种颜色",
   view.dispose();
 });
 
-test("海湾淡出时水线始终接近发射台，背景覆盖顶边，大气与地球同步显现", () => {
-  const { sim, view, to } = launch("patched");
-  for (const h of [25, 110, 230, 445, 850, 1420]) {
-    to(h);
-    render(view, sim.state, sim.state.elapsed);
-    const horizon = .5 * (1 - new THREE.Vector3(0, EARTH.radius * MAP_SCALE, 0).project(camera).y);
-    const waterline = .59 * Number(skyStyle.get("--coast-scale"));
-    expect.soft(Math.abs(waterline - horizon)).toBeLessThan(.02);
-    const air = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.RingGeometry) as THREE.Mesh<THREE.RingGeometry, THREE.ShaderMaterial>;
-    expect.soft(air.material.uniforms.opacity?.value ?? -1).toBeCloseTo(1 - Number(skyStyle.get("--bay")), 2);
+test("拉远时立体场景与整颗地球此消彼长，大气与地球同步显现", () => {
+  const { sim, view } = launch("patched");
+  render(view, sim.state, 0);
+  const earth = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.CircleGeometry
+    && !o.material.defines?.LUNAR) as THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
+  const air = world.children.find(o => o instanceof THREE.Mesh && o.geometry instanceof THREE.RingGeometry) as THREE.Mesh<THREE.RingGeometry, THREE.ShaderMaterial>;
+  const port = world.getObjectByName("海上发射港") as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  let last = -1;
+  for (const metres of [320, 640, 1000, 1700, 2600, 3500, 9000]) {
+    view.resetCamera();
+    view.zoomBy(320/metres);
+    render(view, sim.state, 0);
+    const disc = earth.material.uniforms.opacity!.value as number;
+    expect(disc).toBeGreaterThanOrEqual(last);
+    expect(port.material.opacity).toBeCloseTo(1 - disc, 6);
+    expect(air.material.uniforms.opacity!.value).toBe(disc);
+    last = disc;
   }
+  expect(last).toBe(1);
   view.dispose();
 });
 
@@ -1051,22 +755,23 @@ test.each(["patched", "perturbed"] as const)("%s 全手动方向键和两次分�
   view.dispose();
 });
 
-test("月面接触阴影随真实落点转动，在地图上关闭", () => {
+test("月面投影落在真实着陆点脚下，在地图上关闭", () => {
   const { sim, view } = launch();
-  const moon = moonPosition(0);
+  const moon = moonPosition(0), foot = new THREE.Vector3();
   render(view, sim.state, 0);
-  const disc = world.children.find(o => o instanceof THREE.Mesh && o.material.defines?.LUNAR) as THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
+  const shadow = world.children.find(o => o.children[0]?.name === "箭影")!;
   for (const angle of [.63, 2.3]) {
-    const x = Math.cos(angle), y = Math.sin(angle);
-    const state = { ...sim.state, position: { x: moon.x + MOON.radius * x, y: moon.y + MOON.radius * y },
-      landed: true, velocity: moonVelocity(0), angle };
+    const state = { ...sim.state, currentStage: 2, position: { x: moon.x + MOON.radius * Math.cos(angle), y: moon.y + MOON.radius * Math.sin(angle) },
+      landed: true, altitude: 12_000_000, velocity: moonVelocity(0), angle };
     render(view, state, 0);
-    const lander = disc.material.uniforms.lander!.value as THREE.Vector2;
-    expect(lander.x).toBeCloseTo(x, 8);
-    expect(lander.y).toBeCloseTo(y, 8);
+    expect(shadow.visible).toBe(true);
+    // 箭体底面中心压到地面后，仍应离接地点不远，高度贴着月面。
+    foot.set(0, 4.8, 0).applyMatrix4(shadow.matrixWorld);
+    expect(Math.hypot(foot.x - moon.x*MAP_SCALE, foot.y - moon.y*MAP_SCALE) - MOON.radius*MAP_SCALE).toBeCloseTo(0, 2);
+    expect(Math.hypot(foot.x - state.position.x*MAP_SCALE, foot.y - state.position.y*MAP_SCALE)).toBeLessThan(.03);
     view.toggleMapMode();
     render(view, state, 0);
-    expect(lander.length()).toBeGreaterThan(2);
+    expect(shadow.visible).toBe(false);
     view.toggleMapMode();
   }
   view.dispose();

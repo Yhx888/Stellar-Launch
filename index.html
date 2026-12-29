@@ -21,17 +21,8 @@
   </head>
   <body>
     <main id="game-shell">
-      <div class="daylight" aria-hidden="true">
-        <div class="cirrus"></div>
-        <div class="cloud-bank"></div>
-      </div>
-      <div class="coast" aria-hidden="true">
-        <div class="sun"></div>
-        <div class="bay"></div>
-      </div>
       <div id="map-grid" aria-hidden="true" hidden></div>
-      <canvas id="space-canvas" tabindex="-1" role="img" aria-label="二维侧视火箭发射与地月航线" aria-busy="true"></canvas>
-      <div class="lunar-arch" aria-hidden="true"></div>
+      <canvas id="space-canvas" tabindex="-1" role="img" aria-label="漫画风格的火箭发射与地月航线" aria-busy="true"></canvas>
       <div id="ship-reticle" aria-hidden="true" hidden>
         <svg viewBox="0 0 28 28" fill="none"><path d="M9 4H4v5m0 10v5h5m10 0h5v-5m0-10V4h-5"/></svg>
       </div>
@@ -50,6 +41,7 @@
         <div id="impact-label" class="reading event" hidden></div>
         <div id="ship-bearing" hidden>火箭</div>
       </div>
+      <div id="shout" aria-hidden="true"></div>
       <div class="flight-panel">
         <header class="top-bar">
           <h1 class="brand">星辰发射台</h1>
@@ -60,55 +52,45 @@
               <strong id="phase-name">发射准备</strong>
             </div>
           </div>
-          <div class="flight-timer" aria-label="任务时间"><span>任务时间</span><time id="mission-clock">00:00:00</time></div>
-          <div class="mission-progress" aria-hidden="true">
-            <i class="active"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-          </div>
-        </header>
-
-        <aside class="stage-stack" aria-label="火箭级段">
-          <span>级段</span>
-          <ol>
+          <ol class="stage-stack" aria-label="火箭级段">
             <li data-stage="0" class="active">I</li>
             <li data-stage="1">II</li>
             <li data-stage="2">III</li>
           </ol>
-          <span id="vehicle-mass" title="火箭总质量">83 t</span>
-        </aside>
-
-        <aside class="telemetry" aria-label="飞行遥测">
-          <h2>地心参考系</h2>
-          <dl>
-            <div><dt>高度</dt><dd id="altitude">0 m</dd></div>
-            <div><dt>速度</dt><dd id="speed">0 m/s</dd></div>
-            <div><dt>垂直速度</dt><dd id="vertical-speed">0 m/s</dd></div>
-            <div><dt>远地点</dt><dd id="apoapsis">--</dd></div>
-            <div><dt>近地点</dt><dd id="periapsis">--</dd></div>
-          </dl>
-          <details id="flight-details">
-            <summary>详细遥测</summary>
-            <dl>
-              <div><dt>加速度</dt><dd id="acceleration">0.0 m/s²</dd></div>
-              <div><dt>动压</dt><dd id="dynamic-pressure">0.0 kPa</dd></div>
-              <div id="air-row"><dt>马赫数</dt><dd id="mach">0.00</dd></div>
-              <div id="orbit-row" hidden><dt>偏心率</dt><dd id="eccentricity">--</dd></div>
-            </dl>
-          </details>
-        </aside>
+        </header>
 
         <aside id="lunar-data" hidden aria-label="月面读数">
           <h2 id="lunar-title">月面参考系</h2>
           <dl>
             <div><dt id="height-label">离地</dt><dd id="lunar-height"></dd></div>
-            <div><dt>下降</dt><dd id="lunar-descent"></dd></div>
+            <div id="lunar-speed-row"><dt title="接地时合速不超过 18 m/s 才算软着陆">合速 · 限 18</dt><dd id="lunar-speed"></dd></div>
+            <div id="descent-row" data-spare="true"><dt>下降</dt><dd id="lunar-descent"></dd></div>
             <div><dt>横移</dt><dd id="lunar-drift"></dd></div>
           </dl>
           <p id="gear-warning" role="status" hidden></p>
         </aside>
 
+        <aside class="telemetry" aria-label="飞行遥测">
+          <h2>地心参考系</h2>
+          <dl id="readings">
+            <div id="altitude-row"><dt>高度</dt><dd id="altitude">0 m</dd></div>
+            <div id="speed-row"><dt>速度</dt><dd id="speed">0 m/s</dd></div>
+            <div id="vertical-row" data-spare="true"><dt>垂直速度</dt><dd id="vertical-speed">0 m/s</dd></div>
+            <div id="apoapsis-row" data-spare="true"><dt>远地点</dt><dd id="apoapsis">--</dd></div>
+            <div id="periapsis-row" data-spare="true"><dt>近地点</dt><dd id="periapsis">--</dd></div>
+            <div id="orbit-row" data-spare="true"><dt>偏心率</dt><dd id="eccentricity">--</dd></div>
+            <div data-spare="true"><dt>加速度</dt><dd id="acceleration">0.0 m/s²</dd></div>
+            <div data-spare="true"><dt>动压</dt><dd id="dynamic-pressure">0.0 kPa</dd></div>
+            <div id="air-row" data-spare="true"><dt>马赫数</dt><dd id="mach">0.00</dd></div>
+            <div data-spare="true"><dt>总质量</dt><dd id="vehicle-mass">83 t</dd></div>
+            <div data-spare="true"><dt>任务时间</dt><dd><time id="mission-clock">00:00:00</time></dd></div>
+          </dl>
+          <details id="flight-details"><summary>详细遥测</summary></details>
+        </aside>
+
         <aside id="transfer-data" hidden aria-label="奔月机动参考">
           <dl>
-            <div><dt title="按任务时钟估计进入奔月点火范围的时间">点火窗口（任务时）</dt><dd id="transfer-clock"></dd></div>
+            <div><dt title="按任务时钟估计进入奔月点火范围的时间">奔月窗口</dt><dd id="transfer-clock"></dd></div>
             <div><dt title="沿当前速度方向瞬时加速的估计值。实际关机时机以触月预报为准">参考增速</dt><dd id="transfer-speed"></dd></div>
           </dl>
         </aside>
@@ -122,13 +104,13 @@
 
         <div class="readouts">
           <div id="map-legend" hidden>
-            <span title="假设从现在开始不再提供推力">关机弹道</span>
+            <span id="coast-legend" title="假设从现在开始不再提供推力">关机弹道</span>
             <span id="trail-legend" title="飞船已经飞过的路线">实飞航迹</span>
             <small id="path-status" hidden></small>
             <button id="burn-legend" aria-pressed="false" hidden></button>
           </div>
           <nav class="view-tools" aria-label="镜头控制">
-            <div><span id="view-name">火箭视角</span><small id="view-status" title="当前竖向视野与镜头倍率">320 m · 100%</small></div>
+            <div><span id="view-name">火箭视角</span><small id="view-status" title="当前竖向视野">320 m</small></div>
             <div class="zoom-row">
               <button id="zoom-out" title="缩小（−）" aria-label="缩小" aria-keyshortcuts="-"><i data-lucide="minus"></i></button>
               <button id="zoom-in" title="放大（+）" aria-label="放大" aria-keyshortcuts="+"><i data-lucide="plus"></i></button>
@@ -193,7 +175,8 @@
 
       <section id="launch-gate" class="launch-gate">
         <span id="launch-status" role="status">正在准备发射台</span>
-        <h2>星辰发射台</h2>
+        <h2 aria-label="星辰发射台"><span>星辰</span><span>发射台</span></h2>
+        <p class="launch-tag">从海边起飞，在月球着陆</p>
         <div class="launch-actions">
           <button id="enter-button">进入发射台</button>
           <button id="lessons-button" class="secondary-action" aria-haspopup="dialog">
@@ -251,17 +234,6 @@
       </section>
 
       <section id="help-menu" class="help-menu" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
-        <svg class="route" viewBox="0 0 340 72" fill="none" stroke="currentColor" aria-hidden="true">
-          <circle cx="41" cy="40" r="24" fill="#52c6eb" stroke="none"/>
-          <path d="m19 31 12-4 7 5 7 3-4 7-7 2 8 6-4 9-5-4-2-10-8-6ZM53 21 62 31 59 37 53 34 48 29Z" fill="#b1eb90" stroke="none"/>
-          <path d="m16 37 43-1-15 2H15Zm18 11 33-1-7 2Z" fill="white" stroke="none"/>
-          <circle cx="41" cy="40" r="30" opacity=".55"/>
-          <path d="M61 54C114-26 222 1 293 34" stroke-dasharray="2 5"/>
-          <path d="m146 5 20 4-19 7 3-6Z" fill="#ff735c" stroke="none"/>
-          <circle cx="300" cy="40" r="17" fill="#ffe388" stroke="none"/>
-          <path d="m288 34 4-4 6 2 1 5-5 4-6-1Zm14 11 3-2 4 3-2 4-4-1Z" fill="#ffc66b" stroke="none"/>
-          <circle cx="300" cy="40" r="24" opacity=".55"/>
-        </svg>
         <p id="help-title">飞行手册</p>
         <h2>进入驾驶后，按 Space 发射或按 A 自动登月</h2>
         <div class="control-guide">

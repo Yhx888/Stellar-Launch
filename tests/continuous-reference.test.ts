@@ -25,6 +25,7 @@ vi.mock("three", async original => ({
     info = { render: { frame: 1, triangles: 1 }, memory: { geometries: 1 } };
     getContext() { return { isContextLost: () => false }; }
     setClearColor() {}
+    setRenderTarget() {}
     setPixelRatio() {}
     setSize() {}
     compile() {}

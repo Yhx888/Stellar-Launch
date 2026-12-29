@@ -99,7 +99,9 @@ test("模拟视角标尺与相对读数投影到画面，退出后清理事件�
     expect(Math.abs(x-640)).toBeGreaterThan(64);
   }
   draw(frame, { ...mapOverlay, mapMode: false, cameraInfo: { ...cameraInfo, zoom: 1.25 } });
-  expect(get("view-status").textContent).toContain("125%");
+  expect(get("view-status").textContent).toBe("视野 256 m");
+  expect(get("trail-legend").hidden).toBe(true);
+  draw(frame, { ...mapOverlay, mapMode: false, cameraInfo: { ...cameraInfo, zoom: .05 } });
   expect(get("trail-legend").hidden).toBe(false);
   for (const id of ["survey", "map-grid", "map-scale", "velocity-vector", "ship-bearing"]) expect(get(id).hidden).toBe(true);
   for (const id of ["ship-label", "earth-label", "arrival-label"]) expect(get(id).textContent).toBe("");
@@ -167,23 +169,59 @@ test("地图拖离飞船后提供回看方位，复位后收起，待发时没�
   expect(get("velocity-vector").hidden).toBe(true);
 });
 
-test("看入轨演示时展开偏心率，换课收回详情并同步显示实际时间倍率", () => {
+test("换课时同步显示实际时间倍率，退出课堂收起详细遥测", () => {
   const { shell, get } = screen();
   const game = new FlightGame(config,false,"continuous");
   game.command("Lessons");
-  game.command("Lesson5");
-  shell.update("lessons",true,createControlState());
-  shell.showLesson(game.lessons!);
-  expect(Reflect.get(get("flight-details"),"open")).toBe(true);
   game.command("Lesson6");
+  shell.update("lessons",true,createControlState());
   for (let i=0; i<40; i++) game.advance(.1);
   shell.showLesson(game.lessons!);
-  expect(Reflect.get(get("flight-details"),"open")).toBe(false);
   expect(get("lesson-rate").textContent).toContain("64×");
-  game.command("Lesson5");
-  shell.showLesson(game.lessons!);
+  Reflect.set(get("flight-details"),"open",true);
   shell.update("flight",false,createControlState());
   expect(Reflect.get(get("flight-details"),"open")).toBe(false);
+});
+
+test.each([[18.1624, "18.16 m/s"], [18.0032, ">18.00 m/s"], [17.991, "17.99 m/s"]])(
+  "近月面板常显合速 %s，限速附近不把超限显示成达标", (speed, label) => {
+    const { get, draw, game } = instruments();
+    const frame = game.frame(), moon = moonPosition(0), v = moonVelocity(0);
+    const state = { ...frame.state, altitude: 14_000_000, currentStage: 2,
+      position: { x: moon.x, y: moon.y + MOON.radius + .174 }, velocity: { x: v.x + 3, y: v.y - Math.sqrt(speed*speed - 9) } };
+    draw({ ...frame, state });
+    expect(get("lunar-height").textContent).toBe("0.17 m");
+    expect(get("lunar-speed").textContent).toBe(label);
+    expect(get("lunar-speed-row").getAttribute("data-spare")).toBe("false");
+    draw({ ...frame, state: { ...state, landed: true, contact: { descent: 2, drift: 0, tilt: 0 } } });
+    expect(get("lunar-speed-row").getAttribute("data-spare")).toBe("true");
+    expect(get("descent-row").getAttribute("data-spare")).toBe("false");
+  });
+
+test("常显读数随飞行阶段增减，近月只留月面读数", () => {
+  const { get, draw, game } = instruments();
+  const frame = game.frame();
+  const shown = () => ["altitude","speed","vertical","apoapsis","periapsis","orbit"]
+    .filter(id => get(id + "-row").getAttribute("data-spare") === "false");
+  const at = (phase: typeof frame.phase, currentStage: number, altitude: number, verticalSpeed = 100) =>
+    draw({ ...frame, phase, verticalSpeed, state: { ...frame.state, currentStage, altitude } });
+  draw(frame);
+  expect(shown()).toEqual(["altitude","speed"]);
+  at("ASCENT", 0, 20_000);
+  expect(shown()).toEqual(["altitude","speed"]);
+  at("STAGE_1", 1, 60_000);
+  expect(shown()).toEqual(["altitude","speed","apoapsis"]);
+  at("STAGE_1", 1, 60_000, -80);
+  expect(shown()).toEqual(["altitude","speed","vertical","apoapsis"]);
+  at("INSERTION", 2, 150_000);
+  expect(shown()).toEqual(["altitude","speed","apoapsis","periapsis","orbit"]);
+  at("FREE_FLIGHT", 2, 150_000);
+  expect(shown()).toEqual(["altitude","speed","apoapsis","periapsis"]);
+  const moon = moonPosition(0);
+  draw({ ...frame, phase: "FREE_FLIGHT", state: { ...frame.state, altitude: 14_000_000, currentStage: 2,
+    position: { x: moon.x, y: moon.y + MOON.radius + 5000 } } });
+  expect(get("lunar-data").hidden).toBe(false);
+  expect(shown()).toEqual([]);
 });
 
 test("课堂只允许观看和选课，退出后焦点回到首页入口", () => {
@@ -426,7 +464,6 @@ test("仪表显示任务时间、质量、马赫数与实际姿态，手飞提�
   expect(get("mission-clock").textContent).toBe("01:00:04");
   expect(get("vehicle-mass").textContent).toBe("10 t");
   expect(get("air-row").hidden).toBe(true);
-  expect(get("orbit-row").hidden).toBe(false);
   expect(get("eccentricity").textContent).toBe(frame.state.orbit.eccentricity.toFixed(3));
 });
 
